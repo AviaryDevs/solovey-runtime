@@ -1,8 +1,7 @@
-package util
+package external
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -14,11 +13,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MalenkiySolovey/solovey-ui/logger"
+	subparser "github.com/MalenkiySolovey/solovey-ui/internal/subscriptions/parser"
+	suburi "github.com/MalenkiySolovey/solovey-ui/internal/subscriptions/uri"
+	uricodec "github.com/MalenkiySolovey/solovey-ui/internal/subscriptions/uri/codec"
+	logger "github.com/MalenkiySolovey/solovey-ui/logger"
 	"github.com/MalenkiySolovey/solovey-ui/util/common"
+	"github.com/MalenkiySolovey/solovey-ui/util/ssrf"
 )
 
-const maxExternalSubBytes = 4 << 20
+const (
+	maxExternalSubBytes  = 4 << 20
+	maxExternalRedirects = 5
+)
 
 var (
 	externalHTTPClientOnce sync.Once
@@ -91,15 +97,36 @@ func getExternalHTTPClient() *http.Client {
 			MaxIdleConnsPerHost:   2,
 		}
 		externalHTTPClient = &http.Client{
-			Timeout:   15 * time.Second,
-			Transport: transport,
+			Timeout:       15 * time.Second,
+			Transport:     transport,
+			CheckRedirect: externalRedirectPolicy,
 		}
 	})
 	return externalHTTPClient
 }
 
-func GetExternalLink(rawURL string) (string, error) {
-	if err := ValidateExternalURL(rawURL); err != nil {
+func externalRedirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxExternalRedirects {
+		return common.NewError("too many redirects")
+	}
+	req.Header.Del("Authorization")
+	req.Header.Del("Cookie")
+	req.Header.Del("Referer")
+	if req.URL == nil {
+		return common.NewError("missing redirect url")
+	}
+	if len(via) > 0 && via[len(via)-1].URL != nil && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme == "http" {
+		return common.NewError("subscription redirect downgrades https to http")
+	}
+	return ValidateURL(req.URL.String())
+}
+
+func Fetch(rawURL string) (string, error) {
+	return FetchWithUserAgent(rawURL, "")
+}
+
+func FetchWithUserAgent(rawURL string, userAgent string) (string, error) {
+	if err := ValidateURL(rawURL); err != nil {
 		logger.Warning("sub: invalid external URL:", err)
 		return "", err
 	}
@@ -107,6 +134,9 @@ func GetExternalLink(rawURL string) (string, error) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
+	}
+	if strings.TrimSpace(userAgent) != "" {
+		req.Header.Set("User-Agent", strings.TrimSpace(userAgent))
 	}
 	response, err := getExternalHTTPClient().Do(req)
 	if err != nil {
@@ -131,71 +161,23 @@ func GetExternalLink(rawURL string) (string, error) {
 		return "", common.NewError("response is too large")
 	}
 
-	data := StrOrBase64Encoded(string(body))
+	data := uricodec.DecodeOrOriginal(string(body))
 	return data, nil
 }
 
-func GetExternalSub(url string) ([]map[string]interface{}, error) {
-	var err error
-	var result []map[string]interface{}
-
+func FetchOutbounds(url string) ([]map[string]interface{}, error) {
 	if len(url) == 0 {
 		return nil, common.NewError("no url")
 	}
 
-	data, err := GetExternalLink(url)
+	data, err := Fetch(url)
 	if err != nil {
 		return nil, err
 	}
-	if len(data) == 0 {
-		return nil, common.NewError("no result")
-	}
-
-	// if the data is a JSON object
-	if strings.HasPrefix(data, "{") && strings.HasSuffix(data, "}") {
-		var jsonData map[string]interface{}
-		err = json.Unmarshal([]byte(data), &jsonData)
-		if err != nil {
-			logger.Warning("sub: Error unmarshalling JSON:", err)
-			return nil, err
-		}
-		outbounds, ok := jsonData["outbounds"].([]any)
-		if !ok {
-			logger.Warning("sub: missing outbounds field")
-			return nil, common.NewError("invalid subscription: missing outbounds")
-		}
-		for _, outbound := range outbounds {
-			outboundMap, ok := outbound.(map[string]interface{})
-			if ok && len(outboundMap) > 0 {
-				oType, _ := outboundMap["type"].(string)
-				switch oType {
-				case "urltest", "direct", "selector", "block":
-					continue
-				default:
-					result = append(result, outboundMap)
-				}
-			}
-		}
-		if len(result) == 0 {
-			return nil, common.NewError("no result")
-		}
-		return result, nil
-	}
-	// if data is a text
-	links := strings.Split(data, "\n")
-	for _, link := range links {
-		linkToJson, _, err := GetOutbound(link, 0)
-		if err == nil {
-			result = append(result, *linkToJson)
-		}
-	}
-	if len(result) == 0 {
-		return nil, common.NewError("no result")
-	}
-	return result, nil
+	return subparser.ParseExternalOutbounds(data, suburi.Parse)
 }
 
-func ValidateExternalURL(rawURL string) error {
+func ValidateURL(rawURL string) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return err
@@ -238,6 +220,5 @@ func ValidateExternalURL(rawURL string) error {
 }
 
 func isBlockedExternalAddr(addr netip.Addr) bool {
-	return addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
-		addr.IsMulticast() || addr.IsUnspecified()
+	return ssrf.IsBlockedAddr(addr)
 }
