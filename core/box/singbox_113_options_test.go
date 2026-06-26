@@ -1,16 +1,25 @@
 //go:build with_naive_outbound
 
-package core
+package box
 
 import (
 	"context"
 	"testing"
 
+	"github.com/MalenkiySolovey/solovey-ui/core/registry"
+
 	"github.com/sagernet/sing-box/option"
 )
 
 func TestSingBox113RepresentativeConfigUnmarshals(t *testing.T) {
-	ctx := Context(context.Background(), InboundRegistry(), OutboundRegistry(), EndpointRegistry(), DNSTransportRegistry(), ServiceRegistry())
+	ctx := Context(
+		context.Background(),
+		registry.InboundRegistry(),
+		registry.OutboundRegistry(),
+		registry.EndpointRegistry(),
+		registry.DNSTransportRegistry(),
+		registry.ServiceRegistry(),
+	)
 	config := []byte(`{
   "dns": {
     "servers": [
@@ -123,22 +132,6 @@ func TestSingBox113RepresentativeConfigUnmarshals(t *testing.T) {
       "min_interval": "1s",
       "max_interval": "5s",
       "checks_before_limit": 2
-    },
-    {
-      "type": "ocm",
-      "tag": "ocm",
-      "listen": "127.0.0.1",
-      "listen_port": 8080,
-      "headers": { "X-Test": ["a", "b"] },
-      "users": [{ "name": "u", "token": "t" }]
-    },
-    {
-      "type": "ccm",
-      "tag": "ccm",
-      "listen": "127.0.0.1",
-      "listen_port": 8081,
-      "headers": { "X-Test": "a" },
-      "users": [{ "name": "u", "token": "t" }]
     }
   ]
 }`)

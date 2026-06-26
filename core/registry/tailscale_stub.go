@@ -1,6 +1,6 @@
 //go:build !with_tailscale
 
-package core
+package registry
 
 import (
 	"context"

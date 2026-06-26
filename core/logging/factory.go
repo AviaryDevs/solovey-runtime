@@ -1,16 +1,15 @@
-package core
+package logging
 
 import (
 	"context"
 	"io"
 	"os"
-	"time"
 
+	configlogging "github.com/MalenkiySolovey/solovey-ui/config/logging"
 	suiLog "github.com/MalenkiySolovey/solovey-ui/logger"
 
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing/common"
-	F "github.com/sagernet/sing/common/format"
 	"github.com/sagernet/sing/common/observable"
 	"github.com/sagernet/sing/service/filemanager"
 )
@@ -56,7 +55,12 @@ func NewFactory(options log.Options) (log.Factory, error) {
 	case "stdout":
 		logWriter = os.Stdout
 	default:
-		logFilePath = logOptions.Output
+		if !configlogging.IsSafeLogOutputPath(logOptions.Output) {
+			suiLog.CoreWarning("ignoring unsafe log.output path; writing to stderr instead: ", logOptions.Output)
+			logWriter = os.Stderr
+		} else {
+			logFilePath = logOptions.Output
+		}
 	}
 	logFormatter := log.Formatter{
 		BaseTime:         options.BaseTime,
@@ -86,14 +90,13 @@ func NewFactory(options log.Options) (log.Factory, error) {
 var _ log.Factory = (*defaultFactory)(nil)
 
 type defaultFactory struct {
-	ctx        context.Context
-	formatter  log.Formatter
-	writer     io.Writer
-	file       *os.File
-	filePath   string
-	level      log.Level
-	subscriber *observable.Subscriber[log.Entry]
-	observer   *observable.Observer[log.Entry]
+	ctx       context.Context
+	formatter log.Formatter
+	writer    io.Writer
+	file      *os.File
+	filePath  string
+	level     log.Level
+	observer  *observable.Observer[log.Entry]
 }
 
 func NewDefaultFactory(
@@ -102,13 +105,14 @@ func NewDefaultFactory(
 	writer io.Writer,
 	filePath string,
 ) log.ObservableFactory {
+	subscriber := observable.NewSubscriber[log.Entry](128)
 	factory := &defaultFactory{
-		ctx:        ctx,
-		formatter:  formatter,
-		writer:     writer,
-		filePath:   filePath,
-		level:      log.LevelTrace,
-		subscriber: observable.NewSubscriber[log.Entry](128),
+		ctx:       ctx,
+		formatter: formatter,
+		writer:    writer,
+		filePath:  filePath,
+		level:     log.LevelTrace,
+		observer:  observable.NewObserver(subscriber, 128),
 	}
 	return factory
 }
@@ -128,7 +132,7 @@ func (f *defaultFactory) Start() error {
 func (f *defaultFactory) Close() error {
 	return common.Close(
 		common.PtrOrNil(f.file),
-		f.subscriber,
+		f.observer,
 	)
 }
 
@@ -154,89 +158,4 @@ func (f *defaultFactory) Subscribe() (subscription observable.Subscription[log.E
 
 func (f *defaultFactory) UnSubscribe(sub observable.Subscription[log.Entry]) {
 	f.observer.UnSubscribe(sub)
-}
-
-type observableLogger struct {
-	*defaultFactory
-	tag string
-}
-
-func (l *observableLogger) Log(ctx context.Context, level log.Level, args []any) {
-	level = log.OverrideLevelFromContext(level, ctx)
-	if level > l.level {
-		return
-	}
-	msg := F.ToString(args...)
-	switch level {
-	case log.LevelInfo:
-		suiLog.CoreInfo(l.tag, msg)
-	case log.LevelWarn:
-		suiLog.CoreWarning(l.tag, msg)
-	case log.LevelPanic:
-	case log.LevelFatal:
-	case log.LevelError:
-		suiLog.CoreError(l.tag, msg)
-	default:
-		suiLog.CoreDebug(l.tag, msg)
-	}
-	if (l.filePath != "" || l.writer != os.Stderr) && l.writer != nil {
-		message := l.formatter.Format(ctx, level, l.tag, msg, time.Now())
-		_, _ = l.writer.Write([]byte(message))
-	}
-}
-
-func (l *observableLogger) Trace(args ...any) {
-	l.TraceContext(context.Background(), args...)
-}
-
-func (l *observableLogger) Debug(args ...any) {
-	l.DebugContext(context.Background(), args...)
-}
-
-func (l *observableLogger) Info(args ...any) {
-	l.InfoContext(context.Background(), args...)
-}
-
-func (l *observableLogger) Warn(args ...any) {
-	l.WarnContext(context.Background(), args...)
-}
-
-func (l *observableLogger) Error(args ...any) {
-	l.ErrorContext(context.Background(), args...)
-}
-
-func (l *observableLogger) Fatal(args ...any) {
-	l.FatalContext(context.Background(), args...)
-}
-
-func (l *observableLogger) Panic(args ...any) {
-	l.PanicContext(context.Background(), args...)
-}
-
-func (l *observableLogger) TraceContext(ctx context.Context, args ...any) {
-	l.Log(ctx, log.LevelTrace, args)
-}
-
-func (l *observableLogger) DebugContext(ctx context.Context, args ...any) {
-	l.Log(ctx, log.LevelDebug, args)
-}
-
-func (l *observableLogger) InfoContext(ctx context.Context, args ...any) {
-	l.Log(ctx, log.LevelInfo, args)
-}
-
-func (l *observableLogger) WarnContext(ctx context.Context, args ...any) {
-	l.Log(ctx, log.LevelWarn, args)
-}
-
-func (l *observableLogger) ErrorContext(ctx context.Context, args ...any) {
-	l.Log(ctx, log.LevelError, args)
-}
-
-func (l *observableLogger) FatalContext(ctx context.Context, args ...any) {
-	l.Log(ctx, log.LevelFatal, args)
-}
-
-func (l *observableLogger) PanicContext(ctx context.Context, args ...any) {
-	l.Log(ctx, log.LevelPanic, args)
 }

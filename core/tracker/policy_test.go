@@ -1,4 +1,4 @@
-package core
+package tracker
 
 import (
 	"os"
@@ -7,7 +7,7 @@ import (
 )
 
 func TestTrackerPolicyMatchesSingBoxDependency(t *testing.T) {
-	version := requiredModuleVersion(t, "../go.mod", TrackerValidatedSingBoxModule)
+	version := requiredModuleVersion(t, "../../go.mod", TrackerValidatedSingBoxModule)
 	if TrackerValidatedSingBoxVersion != version {
 		t.Fatalf("%s bumped from %s to %s; revalidate trackers and update %s",
 			TrackerValidatedSingBoxModule,
@@ -34,7 +34,7 @@ func TestTrackerPolicyRequiresRevalidationOnVersionChange(t *testing.T) {
 }
 
 func TestTrackerPolicyDocCoversCurrentChecklist(t *testing.T) {
-	doc, err := os.ReadFile("../" + TrackerRevalidationPolicyDoc)
+	doc, err := os.ReadFile("../../" + TrackerRevalidationPolicyDoc)
 	if err != nil {
 		t.Fatal(err)
 	}

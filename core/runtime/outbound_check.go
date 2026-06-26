@@ -1,7 +1,8 @@
-package core
+package runtime
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	urltest "github.com/sagernet/sing-box/common/urltest"
@@ -16,6 +17,11 @@ type CheckOutboundResult struct {
 }
 
 func (c *Core) CheckOutbound(ctx context.Context, tag string, link string) (result CheckOutboundResult) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = CheckOutboundResult{Error: fmt.Sprintf("outbound check failed: %v", recovered)}
+		}
+	}()
 	outboundManager := c.OutboundManager()
 	if outboundManager == nil {
 		result.Error = "core not running"

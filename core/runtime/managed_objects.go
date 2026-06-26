@@ -1,7 +1,7 @@
-package core
+package runtime
 
 import (
-	"github.com/MalenkiySolovey/solovey-ui/logger"
+	logger "github.com/MalenkiySolovey/solovey-ui/logger"
 	"github.com/MalenkiySolovey/solovey-ui/util/common"
 
 	"github.com/sagernet/sing-box/adapter"

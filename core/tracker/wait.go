@@ -1,11 +1,11 @@
-package core
+package tracker
 
 import (
 	"sync"
 	stdatomic "sync/atomic"
 	"time"
 
-	"github.com/MalenkiySolovey/solovey-ui/logger"
+	logger "github.com/MalenkiySolovey/solovey-ui/logger"
 )
 
 const trackerResetWaitTimeout = 5 * time.Second

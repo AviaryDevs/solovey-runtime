@@ -1,12 +1,12 @@
-package core
+package box
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"time"
 
+	corelogging "github.com/MalenkiySolovey/solovey-ui/core/logging"
+	"github.com/MalenkiySolovey/solovey-ui/core/tracker"
 	"github.com/MalenkiySolovey/solovey-ui/util/common"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -16,7 +16,6 @@ import (
 	boxService "github.com/sagernet/sing-box/adapter/service"
 	"github.com/sagernet/sing-box/common/certificate"
 	"github.com/sagernet/sing-box/common/dialer"
-	"github.com/sagernet/sing-box/common/taskmonitor"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/dns/transport/local"
@@ -49,48 +48,9 @@ type Box struct {
 	connection      *route.ConnectionManager
 	router          *route.Router
 	internalService []adapter.LifecycleService
-	statsTracker    *StatsTracker
-	connTracker     *ConnTracker
+	statsTracker    *tracker.StatsTracker
+	connTracker     *tracker.ConnTracker
 	done            chan struct{}
-}
-
-type Options struct {
-	option.Options
-	Context context.Context
-}
-
-func Context(
-	ctx context.Context,
-	inboundRegistry adapter.InboundRegistry,
-	outboundRegistry adapter.OutboundRegistry,
-	endpointRegistry adapter.EndpointRegistry,
-	dnsTransportRegistry adapter.DNSTransportRegistry,
-	serviceRegistry adapter.ServiceRegistry,
-) context.Context {
-	if service.FromContext[option.InboundOptionsRegistry](ctx) == nil ||
-		service.FromContext[adapter.InboundRegistry](ctx) == nil {
-		ctx = service.ContextWith[option.InboundOptionsRegistry](ctx, inboundRegistry)
-		ctx = service.ContextWith[adapter.InboundRegistry](ctx, inboundRegistry)
-	}
-	if service.FromContext[option.OutboundOptionsRegistry](ctx) == nil ||
-		service.FromContext[adapter.OutboundRegistry](ctx) == nil {
-		ctx = service.ContextWith[option.OutboundOptionsRegistry](ctx, outboundRegistry)
-		ctx = service.ContextWith[adapter.OutboundRegistry](ctx, outboundRegistry)
-	}
-	if service.FromContext[option.EndpointOptionsRegistry](ctx) == nil ||
-		service.FromContext[adapter.EndpointRegistry](ctx) == nil {
-		ctx = service.ContextWith[option.EndpointOptionsRegistry](ctx, endpointRegistry)
-		ctx = service.ContextWith[adapter.EndpointRegistry](ctx, endpointRegistry)
-	}
-	if service.FromContext[adapter.DNSTransportRegistry](ctx) == nil {
-		ctx = service.ContextWith[option.DNSTransportOptionsRegistry](ctx, dnsTransportRegistry)
-		ctx = service.ContextWith[adapter.DNSTransportRegistry](ctx, dnsTransportRegistry)
-	}
-	if service.FromContext[adapter.ServiceRegistry](ctx) == nil {
-		ctx = service.ContextWith[option.ServiceOptionsRegistry](ctx, serviceRegistry)
-		ctx = service.ContextWith[adapter.ServiceRegistry](ctx, serviceRegistry)
-	}
-	return ctx
 }
 
 func NewBox(options Options) (*Box, error) {
@@ -144,7 +104,7 @@ func NewBox(options Options) (*Box, error) {
 		defaultLogWriter = io.Discard
 	}
 	var logFactory log.Factory
-	logFactory, err = NewFactory(log.Options{
+	logFactory, err = corelogging.NewFactory(log.Options{
 		Context:       ctx,
 		Options:       sbCommon.PtrValueOrDefault(options.Log),
 		DefaultWriter: defaultLogWriter,
@@ -199,12 +159,7 @@ func NewBox(options Options) (*Box, error) {
 		return nil, common.NewError("initialize router", err)
 	}
 	for i, transportOptions := range dnsOptions.Servers {
-		var tag string
-		if transportOptions.Tag != "" {
-			tag = transportOptions.Tag
-		} else {
-			tag = F.ToString(i)
-		}
+		tag := indexedOptionTag(i, transportOptions.Tag)
 		err = dnsTransportManager.Create(
 			ctx,
 			logFactory.NewLogger(F.ToString("dns/", transportOptions.Type, "[", tag, "]")),
@@ -221,12 +176,7 @@ func NewBox(options Options) (*Box, error) {
 		return nil, common.NewError("initialize dns router", err)
 	}
 	for i, endpointOptions := range options.Endpoints {
-		var tag string
-		if endpointOptions.Tag != "" {
-			tag = endpointOptions.Tag
-		} else {
-			tag = F.ToString(i)
-		}
+		tag := indexedOptionTag(i, endpointOptions.Tag)
 		err = endpointManager.Create(
 			ctx,
 			router,
@@ -240,12 +190,7 @@ func NewBox(options Options) (*Box, error) {
 		}
 	}
 	for i, inboundOptions := range options.Inbounds {
-		var tag string
-		if inboundOptions.Tag != "" {
-			tag = inboundOptions.Tag
-		} else {
-			tag = F.ToString(i)
-		}
+		tag := indexedOptionTag(i, inboundOptions.Tag)
 		err = inboundManager.Create(
 			ctx,
 			router,
@@ -259,15 +204,10 @@ func NewBox(options Options) (*Box, error) {
 		}
 	}
 	for i, outboundOptions := range options.Outbounds {
-		var tag string
-		if outboundOptions.Tag != "" {
-			tag = outboundOptions.Tag
-		} else {
-			tag = F.ToString(i)
-		}
+		tag := indexedOptionTag(i, outboundOptions.Tag)
 		outboundCtx := ctx
 		if tag != "" {
-			// TODO: remove this
+			// Some outbound constructors read the current outbound tag from context.
 			outboundCtx = adapter.WithContext(outboundCtx, &adapter.InboundContext{
 				Outbound: tag,
 			})
@@ -285,12 +225,7 @@ func NewBox(options Options) (*Box, error) {
 		}
 	}
 	for i, serviceOptions := range options.Services {
-		var tag string
-		if serviceOptions.Tag != "" {
-			tag = serviceOptions.Tag
-		} else {
-			tag = F.ToString(i)
-		}
+		tag := indexedOptionTag(i, serviceOptions.Tag)
 		err = serviceManager.Create(
 			ctx,
 			logFactory.NewLogger(F.ToString("service/", serviceOptions.Type, "[", tag, "]")),
@@ -325,8 +260,8 @@ func NewBox(options Options) (*Box, error) {
 			return nil, common.NewError("initialize platform interface", err)
 		}
 	}
-	statsTracker := NewStatsTracker()
-	connTracker := NewConnTracker()
+	statsTracker := tracker.NewStatsTracker(options.IPObserver)
+	connTracker := tracker.NewConnTracker()
 	router.AppendTracker(statsTracker)
 	router.AppendTracker(connTracker)
 
@@ -392,208 +327,4 @@ func NewBox(options Options) (*Box, error) {
 		connTracker:     connTracker,
 		done:            make(chan struct{}),
 	}, nil
-}
-
-func (s *Box) PreStart() error {
-	err := s.preStart()
-	if err != nil {
-		// TODO: remove catch error
-		defer func() {
-			v := recover()
-			if v != nil {
-				s.logger.Error(err.Error())
-				s.logger.Error("panic on early close: " + fmt.Sprint(v))
-			}
-		}()
-		_ = s.Close()
-		return err
-	}
-	s.logger.Info("sing-box pre-started (", F.Seconds(time.Since(s.createdAt).Seconds()), "s)")
-	return nil
-}
-
-func (s *Box) Start() error {
-	err := s.start()
-	if err != nil {
-		return err
-	}
-	s.logger.Info("sing-box started (", F.Seconds(time.Since(s.createdAt).Seconds()), "s)")
-	return nil
-}
-
-func (s *Box) preStart() error {
-	monitor := taskmonitor.New(s.logger, C.StartTimeout)
-	monitor.Start("start logger")
-	err := s.logFactory.Start()
-	monitor.Finish()
-	if err != nil {
-		return common.NewError(err, "start logger")
-	}
-	err = adapter.StartNamed(s.logger, adapter.StartStateInitialize, s.internalService) // cache-file clash-api v2ray-api
-	if err != nil {
-		return err
-	}
-	err = adapter.Start(s.logger, adapter.StartStateInitialize, s.network, s.dnsTransport, s.dnsRouter, s.connection, s.router, s.outbound, s.inbound, s.endpoint, s.service)
-	if err != nil {
-		return err
-	}
-	err = adapter.Start(s.logger, adapter.StartStateStart, s.outbound, s.dnsTransport, s.dnsRouter, s.network, s.connection, s.router)
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func (s *Box) start() error {
-	err := s.preStart()
-	if err != nil {
-		return err
-	}
-	err = adapter.StartNamed(s.logger, adapter.StartStateStart, s.internalService)
-	if err != nil {
-		return err
-	}
-	err = adapter.Start(s.logger, adapter.StartStateStart, s.inbound, s.endpoint, s.service)
-	if err != nil {
-		return err
-	}
-	err = adapter.Start(s.logger, adapter.StartStatePostStart, s.outbound, s.network, s.dnsTransport, s.dnsRouter, s.connection, s.router, s.inbound, s.endpoint, s.service)
-	if err != nil {
-		return err
-	}
-	err = adapter.StartNamed(s.logger, adapter.StartStatePostStart, s.internalService)
-	if err != nil {
-		return err
-	}
-	err = adapter.Start(s.logger, adapter.StartStateStarted, s.network, s.dnsTransport, s.dnsRouter, s.connection, s.router, s.outbound, s.inbound, s.endpoint, s.service)
-	if err != nil {
-		return err
-	}
-	err = adapter.StartNamed(s.logger, adapter.StartStateStarted, s.internalService)
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func (s *Box) Close() error {
-	select {
-	case <-s.done:
-		return nil
-	default:
-		close(s.done)
-	}
-	var err error
-	s.logger.Info("closing sing-box")
-	for _, closeItem := range []struct {
-		name    string
-		service adapter.Lifecycle
-	}{
-		{"service", s.service},
-		{"endpoint", s.endpoint},
-		{"inbound", s.inbound},
-		{"outbound", s.outbound},
-		{"router", s.router},
-		{"connection", s.connection},
-		{"dns-router", s.dnsRouter},
-		{"dns-transport", s.dnsTransport},
-		{"network", s.network},
-	} {
-		if closeItem.service == nil {
-			continue
-		}
-		func() {
-			defer func() {
-				if v := recover(); v != nil {
-					err = errors.Join(err, common.NewError(fmt.Errorf("panic: %v", v), "close "+closeItem.name))
-					s.logger.Error("panic closing ", closeItem.name, ": ", v)
-				}
-			}()
-			s.logger.Trace("close ", closeItem.name)
-			startTime := time.Now()
-			closeErr := closeItem.service.Close()
-			if closeErr != nil {
-				closeErr = common.NewError(closeErr, "close "+closeItem.name)
-			}
-			err = errors.Join(err, closeErr)
-			s.logger.Trace("close ", closeItem.name, " completed (", F.Seconds(time.Since(startTime).Seconds()), "s)")
-		}()
-	}
-	for _, lifecycleService := range s.internalService {
-		if lifecycleService == nil {
-			continue
-		}
-		func() {
-			defer func() {
-				if v := recover(); v != nil {
-					err = errors.Join(err, common.NewError(fmt.Errorf("panic: %v", v), "close "+lifecycleService.Name()))
-					s.logger.Error("panic closing ", lifecycleService.Name(), ": ", v)
-				}
-			}()
-			s.logger.Trace("close ", lifecycleService.Name())
-			startTime := time.Now()
-			closeErr := lifecycleService.Close()
-			if closeErr != nil {
-				closeErr = common.NewError(closeErr, "close "+lifecycleService.Name())
-			}
-			err = errors.Join(err, closeErr)
-			s.logger.Trace("close ", lifecycleService.Name(), " completed (", F.Seconds(time.Since(startTime).Seconds()), "s)")
-		}()
-	}
-	s.logger.Trace("close logger")
-	startTime := time.Now()
-	closeErr := s.logFactory.Close()
-	if closeErr != nil {
-		closeErr = common.NewError(closeErr, "close logger")
-	}
-	err = errors.Join(err, closeErr)
-	s.logger.Trace("close logger completed (", F.Seconds(time.Since(startTime).Seconds()), "s)")
-	s.logger.Info("sing-box closed (live time: ", F.Seconds(time.Since(s.createdAt).Seconds()), "s)")
-	if s.statsTracker != nil {
-		s.statsTracker.Reset()
-	}
-	if s.connTracker != nil {
-		s.connTracker.Reset()
-	}
-	return err
-}
-
-func (s *Box) Uptime() uint32 {
-	return uint32(time.Since(s.createdAt).Seconds())
-}
-
-func (s *Box) Network() adapter.NetworkManager {
-	return s.network
-}
-
-func (s *Box) Router() adapter.Router {
-	return s.router
-}
-
-func (s *Box) Inbound() adapter.InboundManager {
-	return s.inbound
-}
-
-func (s *Box) Outbound() adapter.OutboundManager {
-	return s.outbound
-}
-
-func (s *Box) Service() adapter.ServiceManager {
-	return s.service
-}
-
-func (s *Box) Endpoint() adapter.EndpointManager {
-	return s.endpoint
-}
-
-func (s *Box) LogFactory() log.Factory {
-	return s.logFactory
-}
-
-func (s *Box) StatsTracker() *StatsTracker {
-	return s.statsTracker
-}
-
-func (s *Box) ConnTracker() *ConnTracker {
-	return s.connTracker
 }

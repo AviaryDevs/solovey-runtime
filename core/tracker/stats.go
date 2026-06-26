@@ -1,4 +1,4 @@
-package core
+package tracker
 
 import (
 	"context"
@@ -6,9 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/MalenkiySolovey/solovey-ui/database/model"
-	"github.com/MalenkiySolovey/solovey-ui/ipmonitor"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/buf"
@@ -28,15 +25,20 @@ type StatsTracker struct {
 	outbounds map[string]Counter
 	users     map[string]Counter
 	inflight  *trackerWaitGroup
+	observer  IPObserver
 }
 
-func NewStatsTracker() *StatsTracker {
-	return &StatsTracker{
+func NewStatsTracker(observers ...IPObserver) *StatsTracker {
+	tracker := &StatsTracker{
 		inbounds:  make(map[string]Counter),
 		outbounds: make(map[string]Counter),
 		users:     make(map[string]Counter),
 		inflight:  newTrackerWaitGroup(),
 	}
+	if len(observers) > 0 {
+		tracker.observer = observers[0]
+	}
+	return tracker
 }
 
 func (c *StatsTracker) Reset() {
@@ -102,22 +104,26 @@ func (c *StatsTracker) loadOrCreateCounter(obj *map[string]Counter, name string)
 
 func (c *StatsTracker) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
 	sourceIP := sourceIPFromMetadata(metadata)
-	if !ipmonitor.Allow(metadata.User, sourceIP) {
+	if c.observer != nil && !c.observer.Allow(metadata.User, sourceIP) {
 		_ = conn.Close()
 		return conn
 	}
-	ipmonitor.Record(metadata.User, sourceIP)
+	if c.observer != nil {
+		c.observer.Record(metadata.User, sourceIP)
+	}
 	readCounter, writeCounter, waitGroup := c.getTrackedReadCounters(metadata.Inbound, matchOutbound.Tag(), metadata.User)
 	return newStatsTrackedConn(bufio.NewInt64CounterConn(conn, readCounter, writeCounter), waitGroup)
 }
 
 func (c *StatsTracker) RoutedPacketConnection(ctx context.Context, conn network.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) network.PacketConn {
 	sourceIP := sourceIPFromMetadata(metadata)
-	if !ipmonitor.Allow(metadata.User, sourceIP) {
+	if c.observer != nil && !c.observer.Allow(metadata.User, sourceIP) {
 		_ = conn.Close()
 		return conn
 	}
-	ipmonitor.Record(metadata.User, sourceIP)
+	if c.observer != nil {
+		c.observer.Record(metadata.User, sourceIP)
+	}
 	readCounter, writeCounter, waitGroup := c.getTrackedReadCounters(metadata.Inbound, matchOutbound.Tag(), metadata.User)
 	return newStatsTrackedPacketConn(bufio.NewInt64CounterPacketConn(conn, readCounter, nil, writeCounter, nil), waitGroup)
 }
@@ -217,24 +223,32 @@ func sourceIPFromMetadata(metadata adapter.InboundContext) string {
 	return ""
 }
 
-func (c *StatsTracker) GetStats() *[]model.Stats {
+type Stat struct {
+	DateTime  int64
+	Resource  string
+	Tag       string
+	Direction bool
+	Traffic   int64
+}
+
+func (c *StatsTracker) GetStats() []Stat {
 	c.access.Lock()
 	defer c.access.Unlock()
 
 	dt := time.Now().Unix()
 
-	s := []model.Stats{}
+	s := []Stat{}
 	for inbound, counter := range c.inbounds {
 		down := counter.write.Swap(0)
 		up := counter.read.Swap(0)
 		if down > 0 || up > 0 {
-			s = append(s, model.Stats{
+			s = append(s, Stat{
 				DateTime:  dt,
 				Resource:  "inbound",
 				Tag:       inbound,
 				Direction: false,
 				Traffic:   down,
-			}, model.Stats{
+			}, Stat{
 				DateTime:  dt,
 				Resource:  "inbound",
 				Tag:       inbound,
@@ -248,13 +262,13 @@ func (c *StatsTracker) GetStats() *[]model.Stats {
 		down := counter.write.Swap(0)
 		up := counter.read.Swap(0)
 		if down > 0 || up > 0 {
-			s = append(s, model.Stats{
+			s = append(s, Stat{
 				DateTime:  dt,
 				Resource:  "outbound",
 				Tag:       outbound,
 				Direction: false,
 				Traffic:   down,
-			}, model.Stats{
+			}, Stat{
 				DateTime:  dt,
 				Resource:  "outbound",
 				Tag:       outbound,
@@ -268,13 +282,13 @@ func (c *StatsTracker) GetStats() *[]model.Stats {
 		down := counter.write.Swap(0)
 		up := counter.read.Swap(0)
 		if down > 0 || up > 0 {
-			s = append(s, model.Stats{
+			s = append(s, Stat{
 				DateTime:  dt,
 				Resource:  "user",
 				Tag:       user,
 				Direction: false,
 				Traffic:   down,
-			}, model.Stats{
+			}, Stat{
 				DateTime:  dt,
 				Resource:  "user",
 				Tag:       user,
@@ -283,5 +297,5 @@ func (c *StatsTracker) GetStats() *[]model.Stats {
 			})
 		}
 	}
-	return &s
+	return s
 }

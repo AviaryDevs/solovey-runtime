@@ -1,4 +1,4 @@
-package core
+package tracker
 
 import (
 	"context"
@@ -54,10 +54,41 @@ func TestStatsTrackerResetPreservesConcurrentCounterPointers(t *testing.T) {
 			t.Fatalf("write counter %d detached or not reset safely, got %d", i, got)
 		}
 	}
-	stats := *tracker.GetStats()
+	stats := tracker.GetStats()
 	if len(stats) != 6 {
 		t.Fatalf("expected live counters to remain registered after reset, got %d stats: %#v", len(stats), stats)
 	}
+}
+
+func TestStatsTrackerRejectsConnectionThroughIPObserver(t *testing.T) {
+	observer := &testIPObserver{allow: false}
+	tracker := NewStatsTracker(observer)
+	raw := newBlockingTestConn()
+	wrapped := tracker.RoutedConnection(context.Background(), raw, adapter.InboundContext{Inbound: "in", User: "alice"}, nil, fakeStatsOutbound{tag: "out"})
+	if wrapped != raw {
+		t.Fatal("rejected connection should return the closed original connection")
+	}
+	if observer.allowedClient != "alice" || observer.recorded {
+		t.Fatalf("unexpected observer calls: %#v", observer)
+	}
+	if _, err := raw.Read(nil); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("rejected connection was not closed: %v", err)
+	}
+}
+
+type testIPObserver struct {
+	allow         bool
+	allowedClient string
+	recorded      bool
+}
+
+func (o *testIPObserver) Allow(clientName, ip string) bool {
+	o.allowedClient = clientName
+	return o.allow
+}
+
+func (o *testIPObserver) Record(clientName, ip string) {
+	o.recorded = true
 }
 
 func TestStatsTrackerResetWaitsForInflightRead(t *testing.T) {

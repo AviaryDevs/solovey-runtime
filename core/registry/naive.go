@@ -1,6 +1,6 @@
 //go:build with_naive_outbound
 
-package core
+package registry
 
 import (
 	"github.com/sagernet/sing-box/adapter/outbound"
