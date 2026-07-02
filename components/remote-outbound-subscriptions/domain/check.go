@@ -1,3 +1,5 @@
+//go:build !minimal
+
 package remote
 
 import (
@@ -30,14 +32,14 @@ type tempCoreCheckConfig struct {
 }
 
 func CheckConnection(ctx context.Context, db *gorm.DB, id uint, target string) (*CheckResult, error) {
-	var connection model.RemoteOutboundConnection
+	var connection RemoteOutboundConnection
 	if err := db.First(&connection, id).Error; err != nil {
 		return nil, err
 	}
 	return CheckConnectionRecordWithDB(ctx, db, connection, target), nil
 }
 func CheckSubscription(ctx context.Context, db *gorm.DB, subscriptionID uint, target string) ([]CheckResult, error) {
-	var connections []model.RemoteOutboundConnection
+	var connections []RemoteOutboundConnection
 	if err := db.
 		Where("subscription_id = ?", subscriptionID).
 		Order(entityorder.Clause).
@@ -47,7 +49,7 @@ func CheckSubscription(ctx context.Context, db *gorm.DB, subscriptionID uint, ta
 	return CheckConnectionRecordsWithDB(ctx, db, connections, target), nil
 }
 func CheckAll(ctx context.Context, db *gorm.DB, target string) ([]CheckResult, error) {
-	var connections []model.RemoteOutboundConnection
+	var connections []RemoteOutboundConnection
 	if err := db.
 		Where("enabled = ?", true).
 		Order("subscription_id ASC, sort_order ASC, id ASC").
@@ -56,17 +58,17 @@ func CheckAll(ctx context.Context, db *gorm.DB, target string) ([]CheckResult, e
 	}
 	return CheckConnectionRecordsWithDB(ctx, db, connections, target), nil
 }
-func CheckConnectionRecords(ctx context.Context, connections []model.RemoteOutboundConnection, target string) []CheckResult {
+func CheckConnectionRecords(ctx context.Context, connections []RemoteOutboundConnection, target string) []CheckResult {
 	return CheckConnectionRecordsWithDB(ctx, nil, connections, target)
 }
-func CheckConnectionRecordsWithDB(ctx context.Context, db *gorm.DB, connections []model.RemoteOutboundConnection, target string) []CheckResult {
+func CheckConnectionRecordsWithDB(ctx context.Context, db *gorm.DB, connections []RemoteOutboundConnection, target string) []CheckResult {
 	results := make([]CheckResult, len(connections))
 	sem := make(chan struct{}, checkConcurrency)
 	var wg sync.WaitGroup
 
 	for i, connection := range connections {
 		wg.Add(1)
-		go func(index int, item model.RemoteOutboundConnection) {
+		go func(index int, item RemoteOutboundConnection) {
 			defer wg.Done()
 
 			select {
@@ -90,10 +92,10 @@ func CheckConnectionRecordsWithDB(ctx context.Context, db *gorm.DB, connections 
 	wg.Wait()
 	return results
 }
-func CheckConnectionRecord(ctx context.Context, connection model.RemoteOutboundConnection, target string) *CheckResult {
+func CheckConnectionRecord(ctx context.Context, connection RemoteOutboundConnection, target string) *CheckResult {
 	return CheckConnectionRecordWithDB(ctx, nil, connection, target)
 }
-func CheckConnectionRecordWithDB(ctx context.Context, db *gorm.DB, connection model.RemoteOutboundConnection, target string) *CheckResult {
+func CheckConnectionRecordWithDB(ctx context.Context, db *gorm.DB, connection RemoteOutboundConnection, target string) *CheckResult {
 	result := &CheckResult{
 		ConnectionId: connection.Id,
 		OutboundTag:  connection.OutboundTag,
@@ -108,10 +110,10 @@ func CheckConnectionRecordWithDB(ctx context.Context, db *gorm.DB, connection mo
 	}
 	return result
 }
-func CheckConnectionWithTempCore(ctx context.Context, connection model.RemoteOutboundConnection, target string) coreruntime.CheckOutboundResult {
+func CheckConnectionWithTempCore(ctx context.Context, connection RemoteOutboundConnection, target string) coreruntime.CheckOutboundResult {
 	return CheckConnectionWithTempCoreDB(ctx, nil, connection, target)
 }
-func CheckConnectionWithTempCoreDB(ctx context.Context, db *gorm.DB, connection model.RemoteOutboundConnection, target string) (result coreruntime.CheckOutboundResult) {
+func CheckConnectionWithTempCoreDB(ctx context.Context, db *gorm.DB, connection RemoteOutboundConnection, target string) (result coreruntime.CheckOutboundResult) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result = coreruntime.CheckOutboundResult{Error: fmt.Sprintf("temporary core check failed: %v", recovered)}
@@ -139,21 +141,21 @@ func CheckConnectionWithTempCoreDB(ctx context.Context, db *gorm.DB, connection 
 	}
 	return checkTempCoreOutboundTags(ctx, instance, checkConfig.CheckTags, target)
 }
-func checkOutbounds(db *gorm.DB, connection model.RemoteOutboundConnection) ([]json.RawMessage, error) {
+func checkOutbounds(db *gorm.DB, connection RemoteOutboundConnection) ([]json.RawMessage, error) {
 	checkConfig, err := checkTempCoreConfig(db, connection)
 	if err != nil {
 		return nil, err
 	}
 	return checkConfig.Outbounds, nil
 }
-func checkTempCoreConfig(db *gorm.DB, connection model.RemoteOutboundConnection) (tempCoreCheckConfig, error) {
+func checkTempCoreConfig(db *gorm.DB, connection RemoteOutboundConnection) (tempCoreCheckConfig, error) {
 	if db == nil || !remoteConnectionIsGroup(connection) || connection.SubscriptionId == 0 {
-		outbound, err := checkConnectionOutboundConfig(connection, nil)
+		outbounds, err := checkConnectionOutboundConfigs(connection, nil)
 		if err != nil {
 			return tempCoreCheckConfig{}, err
 		}
 		return tempCoreCheckConfig{
-			Outbounds: []json.RawMessage{outbound},
+			Outbounds: outbounds,
 			CheckTags: []string{connection.OutboundTag},
 		}, nil
 	}
@@ -168,11 +170,11 @@ func checkTempCoreConfig(db *gorm.DB, connection model.RemoteOutboundConnection)
 		if len(checkTags) > 0 && remoteConnectionIsGroup(item) {
 			continue
 		}
-		outbound, err := checkConnectionOutboundConfig(item, tagMap)
+		outbounds, err := checkConnectionOutboundConfigs(item, tagMap)
 		if err != nil {
 			return tempCoreCheckConfig{}, err
 		}
-		result = append(result, outbound)
+		result = append(result, outbounds...)
 	}
 	return tempCoreCheckConfig{
 		Outbounds: result,
@@ -249,7 +251,14 @@ func uniqueCheckTags(tags []string) []string {
 	}
 	return result
 }
-func checkConnectionOutboundConfig(connection model.RemoteOutboundConnection, tagMap map[string]string) (json.RawMessage, error) {
+func checkConnectionOutboundConfig(connection RemoteOutboundConnection, tagMap map[string]string) (json.RawMessage, error) {
+	outbounds, err := checkConnectionOutboundConfigs(connection, tagMap)
+	if err != nil {
+		return nil, err
+	}
+	return outbounds[len(outbounds)-1], nil
+}
+func checkConnectionOutboundConfigs(connection RemoteOutboundConnection, tagMap map[string]string) ([]json.RawMessage, error) {
 	outbound, err := ConnectionOutboundConfig(connection)
 	if err != nil {
 		return nil, err
@@ -261,7 +270,7 @@ func checkConnectionOutboundConfig(connection model.RemoteOutboundConnection, ta
 		return nil, err
 	}
 	if connection.Type != entityoutbounds.FailoverType {
-		return outbound, nil
+		return []json.RawMessage{outbound}, nil
 	}
 	var options json.RawMessage
 	if err := json.Unmarshal(outbound, &options); err != nil {
@@ -285,5 +294,5 @@ func checkConnectionOutboundConfig(connection model.RemoteOutboundConnection, ta
 		}
 		panelOutbound.Options = options
 	}
-	return entityoutbounds.AssembleFailoverForCore(panelOutbound, "")
+	return entityoutbounds.AssembleFailoverOutboundsForCore(panelOutbound, entityoutbounds.DirectTag)
 }
