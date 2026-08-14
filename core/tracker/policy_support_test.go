@@ -30,14 +30,9 @@ type TrackerRevalidationStatus struct {
 func SingBoxTrackerRevalidationStatus(currentVersion string) TrackerRevalidationStatus {
 	currentVersion = normalizeTrackerVersion(currentVersion)
 	validatedVersion := normalizeTrackerVersion(TrackerValidatedSingBoxVersion)
-	return TrackerRevalidationStatus{
-		Module:           TrackerValidatedSingBoxModule,
-		ValidatedVersion: validatedVersion,
-		CurrentVersion:   currentVersion,
-		Required:         currentVersion == "" || currentVersion != validatedVersion,
-		PolicyName:       TrackerRevalidationPolicyName,
-		Checks:           append([]string(nil), TrackerRevalidationChecks...),
-	}
+	return TrackerRevalidationStatus{Module: TrackerValidatedSingBoxModule, ValidatedVersion: validatedVersion,
+		CurrentVersion: currentVersion, Required: currentVersion == "" || currentVersion != validatedVersion,
+		PolicyName: TrackerRevalidationPolicyName, Checks: append([]string(nil), TrackerRevalidationChecks...)}
 }
 
 func normalizeTrackerVersion(version string) string {
