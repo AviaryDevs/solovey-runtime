@@ -10,9 +10,9 @@ import (
 
 	"filippo.io/edwards25519"
 	"github.com/MalenkiySolovey/solovey-host/secretref"
-	"github.com/MalenkiySolovey/solovey-ui/backend/secrets/ownerdb"
-	"github.com/MalenkiySolovey/solovey-ui/backend/storage/jsonvalue"
-	"github.com/MalenkiySolovey/solovey-ui/backend/storage/model"
+	"github.com/MalenkiySolovey/solovey-backend/secrets/ownerdb"
+	"github.com/MalenkiySolovey/solovey-backend/storage/jsonvalue"
+	"github.com/MalenkiySolovey/solovey-backend/storage/model"
 
 	"gorm.io/gorm"
 )
