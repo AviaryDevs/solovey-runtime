@@ -1,35 +1,23 @@
-// Package composition interprets native outbound groups as references to the
-// existing Outbounds owner. Rendering borrows members through native selectors.
-package composition
+package groupcomposition
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	hostoutbounds "github.com/AviaryDevs/solovey-host/outbounds"
 	"strings"
 	"time"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/jsonvalue"
+	"github.com/AviaryDevs/solovey-host/jsonvalue"
 )
 
-func IsGroup(kind string) bool { return kind == "bond" || kind == "core-failover" }
-
-func IsLimiter(kind string) bool { return hostoutbounds.IsLimiter(kind) }
-
-func LimiterReferences(raw json.RawMessage) ([]string, error) {
-	return hostoutbounds.LimiterReferences(raw)
-}
-
-type Member struct {
+type OutboundMember struct {
 	Outbound      string `json:"outbound"`
 	DownloadRatio int    `json:"download_ratio,omitempty"`
 	UploadRatio   int    `json:"upload_ratio,omitempty"`
 	Count         int    `json:"count,omitempty"`
 }
 
-func Members(kind string, raw json.RawMessage) ([]Member, error) {
+func OutboundMembers(kind string, raw json.RawMessage) ([]OutboundMember, error) {
 	if !IsGroup(kind) {
 		return nil, nil
 	}
@@ -44,7 +32,7 @@ func Members(kind string, raw json.RawMessage) ([]Member, error) {
 	if json.Unmarshal(raw, &fields) != nil {
 		return nil, fmt.Errorf("OUTBOUND_GROUP_OPTIONS_INVALID")
 	}
-	var result []Member
+	var result []OutboundMember
 	if kind == "bond" {
 		decoder := json.NewDecoder(bytes.NewReader(fields.Outbounds))
 		decoder.DisallowUnknownFields()
@@ -70,7 +58,7 @@ func Members(kind string, raw json.RawMessage) ([]Member, error) {
 			return nil, fmt.Errorf("OUTBOUND_GROUP_MEMBERS_INVALID")
 		}
 		for _, tag := range tags {
-			result = append(result, Member{Outbound: tag})
+			result = append(result, OutboundMember{Outbound: tag})
 		}
 		if fields.Strategy != "" && fields.Strategy != "sequential" && fields.Strategy != "cycle" {
 			return nil, fmt.Errorf("OUTBOUND_FAILOVER_STRATEGY_INVALID")
@@ -93,14 +81,14 @@ func Members(kind string, raw json.RawMessage) ([]Member, error) {
 	return result, nil
 }
 
-type Index struct{ groups map[string][]Member }
+type OutboundIndex struct{ groups map[string][]OutboundMember }
 
-func Build(rows []model.Outbound) (Index, error) {
-	index := Index{groups: map[string][]Member{}}
-	byTag := make(map[string]model.Outbound, len(rows))
+func BuildOutbounds(rows []Entity) (OutboundIndex, error) {
+	index := OutboundIndex{groups: map[string][]OutboundMember{}}
+	byTag := make(map[string]Entity, len(rows))
 	for _, row := range rows {
 		if _, exists := byTag[row.Tag]; exists {
-			return Index{}, fmt.Errorf("OUTBOUND_GROUP_AMBIGUOUS_TAG")
+			return OutboundIndex{}, fmt.Errorf("OUTBOUND_GROUP_AMBIGUOUS_TAG")
 		}
 		byTag[row.Tag] = row
 	}
@@ -108,13 +96,13 @@ func Build(rows []model.Outbound) (Index, error) {
 		if !IsGroup(row.Type) {
 			continue
 		}
-		members, err := Members(row.Type, row.Options)
+		members, err := OutboundMembers(row.Type, row.Options)
 		if err != nil {
-			return Index{}, err
+			return OutboundIndex{}, err
 		}
 		for _, member := range members {
 			if _, exists := byTag[member.Outbound]; !exists {
-				return Index{}, fmt.Errorf("OUTBOUND_GROUP_MEMBER_MISSING: %q", member.Outbound)
+				return OutboundIndex{}, fmt.Errorf("OUTBOUND_GROUP_MEMBER_MISSING: %q", member.Outbound)
 			}
 		}
 		index.groups[row.Tag] = members
@@ -144,17 +132,19 @@ func Build(rows []model.Outbound) (Index, error) {
 	}
 	for tag := range index.groups {
 		if err := visit(tag, 0); err != nil {
-			return Index{}, err
+			return OutboundIndex{}, err
 		}
 	}
 	return index, nil
 }
 
-func (i Index) Members(tag string) []Member { return append([]Member(nil), i.groups[tag]...) }
+func (i OutboundIndex) Members(tag string) []OutboundMember {
+	return append([]OutboundMember(nil), i.groups[tag]...)
+}
 
 // Render borrows canonical members through native selectors. Runtime assembly
 // and private client JSON use the same projection, with one credential owner.
-func (i Index) Render(kind, tag string, raw json.RawMessage) (json.RawMessage, error) {
+func (i OutboundIndex) Render(kind, tag string, raw json.RawMessage) (json.RawMessage, error) {
 	if !IsGroup(kind) {
 		return raw, nil
 	}

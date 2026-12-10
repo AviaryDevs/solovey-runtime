@@ -1,21 +1,19 @@
-package composition
+package groupcomposition
 
 import (
 	"encoding/json"
 	"reflect"
 	"testing"
-
-	"github.com/AviaryDevs/solovey-backend/storage/model"
 )
 
 func TestGroupsKeepOneCanonicalOwnerWithoutCopyingChildren(t *testing.T) {
-	rows := []model.Inbound{
-		{Id: 1, Type: "socks", Tag: "first", Options: json.RawMessage(`{"listen_port":1080}`)},
-		{Id: 2, Type: "trojan", Tag: "second"},
-		{Id: 3, Type: "bond", Tag: "bundle", Options: json.RawMessage(`{"inbounds":["second","first"]}`)},
+	rows := []Entity{
+		{Type: "socks", Tag: "first", Options: json.RawMessage(`{"listen_port":1080}`)},
+		{Type: "trojan", Tag: "second"},
+		{Type: "bond", Tag: "bundle", Options: json.RawMessage(`{"inbounds":["second","first"]}`)},
 	}
 	before, _ := json.Marshal(rows)
-	index, err := Build(rows)
+	index, err := BuildInbounds(rows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +35,7 @@ func TestGroupsKeepOneCanonicalOwnerWithoutCopyingChildren(t *testing.T) {
 }
 
 func TestGroupsRejectAmbiguousOwnershipAndInvalidReferences(t *testing.T) {
-	for name, groups := range map[string][]model.Inbound{
+	for name, groups := range map[string][]Entity{
 		"missing":         {{Type: "bond", Tag: "root", Options: json.RawMessage(`{"inbounds":["missing"]}`)}},
 		"self":            {{Type: "bond", Tag: "root", Options: json.RawMessage(`{"inbounds":["root"]}`)}},
 		"duplicate":       {{Type: "bond", Tag: "root", Options: json.RawMessage(`{"inbounds":["member","member"]}`)}},
@@ -49,8 +47,8 @@ func TestGroupsRejectAmbiguousOwnershipAndInvalidReferences(t *testing.T) {
 		"duplicate-field": {{Type: "bond", Tag: "root", Options: json.RawMessage(`{"inbounds":["member"],"inbounds":["member"]}`)}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rows := append([]model.Inbound{{Id: 1, Type: "socks", Tag: "member"}}, groups...)
-			if _, err := Build(rows); err == nil {
+			rows := append([]Entity{{Type: "socks", Tag: "member"}}, groups...)
+			if _, err := BuildInbounds(rows); err == nil {
 				t.Fatal("accepted invalid/ambiguous group")
 			}
 		})
@@ -61,7 +59,7 @@ func TestOrdinaryFailoverPolicyIsNotAnInboundComposition(t *testing.T) {
 	if IsGroup("failover") {
 		t.Fatal("canonical Failover policy was reinterpreted as a core group")
 	}
-	if _, err := Members("socks", json.RawMessage(`not-group-options`)); err != nil {
+	if _, err := InboundMembers("socks", json.RawMessage(`not-group-options`)); err != nil {
 		t.Fatal(err)
 	}
 }

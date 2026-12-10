@@ -1,6 +1,4 @@
-// Package composition interprets canonical inbound group member references.
-// It never embeds copied child state in persistence or creates runtime owners.
-package composition
+package groupcomposition
 
 import (
 	"encoding/json"
@@ -8,15 +6,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/jsonvalue"
+	"github.com/AviaryDevs/solovey-host/jsonvalue"
 )
 
-// Core failover is the engine's connection wrapper, distinct from the existing
-// Panel outbound Failover policy and its unresolved omitted-final semantics.
-func IsGroup(kind string) bool { return kind == "bond" || kind == "core-failover" }
-
-func Members(kind string, options json.RawMessage) ([]string, error) {
+func InboundMembers(kind string, options json.RawMessage) ([]string, error) {
 	if !IsGroup(kind) {
 		return nil, nil
 	}
@@ -39,20 +32,20 @@ func Members(kind string, options json.RawMessage) ([]string, error) {
 	return members, nil
 }
 
-type Index struct {
+type InboundIndex struct {
 	members map[string][]string
 	parents map[string]string
 }
 
-// Build checks the complete stored view, including unavailable historical
+// BuildInbounds checks the complete desired view, including unavailable historical
 // groups. Provider projection cannot accidentally expose their children as
 // independent listeners when the owning group is unavailable.
-func Build(rows []model.Inbound) (Index, error) {
-	index := Index{members: map[string][]string{}, parents: map[string]string{}}
-	byTag := make(map[string]model.Inbound, len(rows))
+func BuildInbounds(rows []Entity) (InboundIndex, error) {
+	index := InboundIndex{members: map[string][]string{}, parents: map[string]string{}}
+	byTag := make(map[string]Entity, len(rows))
 	for _, row := range rows {
 		if _, duplicate := byTag[row.Tag]; duplicate {
-			return Index{}, fmt.Errorf("INBOUND_GROUP_AMBIGUOUS_TAG: %q", row.Tag)
+			return InboundIndex{}, fmt.Errorf("INBOUND_GROUP_AMBIGUOUS_TAG: %q", row.Tag)
 		}
 		byTag[row.Tag] = row
 	}
@@ -60,20 +53,20 @@ func Build(rows []model.Inbound) (Index, error) {
 		if !IsGroup(row.Type) {
 			continue
 		}
-		members, err := Members(row.Type, row.Options)
+		members, err := InboundMembers(row.Type, row.Options)
 		if err != nil {
-			return Index{}, err
+			return InboundIndex{}, err
 		}
 		for _, tag := range members {
 			member, found := byTag[tag]
 			if !found {
-				return Index{}, fmt.Errorf("INBOUND_GROUP_MEMBER_MISSING: %q", tag)
+				return InboundIndex{}, fmt.Errorf("INBOUND_GROUP_MEMBER_MISSING: %q", tag)
 			}
 			if tag == row.Tag || IsGroup(member.Type) {
-				return Index{}, fmt.Errorf("INBOUND_GROUP_NESTING_INVALID: %q", tag)
+				return InboundIndex{}, fmt.Errorf("INBOUND_GROUP_NESTING_INVALID: %q", tag)
 			}
 			if parent := index.parents[tag]; parent != "" {
-				return Index{}, fmt.Errorf("INBOUND_GROUP_MEMBER_ALREADY_OWNED: %q", tag)
+				return InboundIndex{}, fmt.Errorf("INBOUND_GROUP_MEMBER_ALREADY_OWNED: %q", tag)
 			}
 			index.parents[tag] = row.Tag
 		}
@@ -82,12 +75,12 @@ func Build(rows []model.Inbound) (Index, error) {
 	return index, nil
 }
 
-func (i Index) Parent(tag string) string    { return i.parents[tag] }
-func (i Index) Members(tag string) []string { return slices.Clone(i.members[tag]) }
+func (i InboundIndex) Parent(tag string) string    { return i.parents[tag] }
+func (i InboundIndex) Members(tag string) []string { return slices.Clone(i.members[tag]) }
 
 // Root preserves an ordinary inbound tag and resolves a member to its one
 // owning group. Consumers use the same result for rendering and reapply.
-func (i Index) Root(tag string) string {
+func (i InboundIndex) Root(tag string) string {
 	if parent := i.Parent(tag); parent != "" {
 		return parent
 	}
