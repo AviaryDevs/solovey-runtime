@@ -3,7 +3,7 @@ module github.com/AviaryDevs/solovey-runtime
 go 1.26.11
 
 require (
-	github.com/AviaryDevs/solovey-host v0.12.11
+	github.com/AviaryDevs/solovey-host v0.12.12
 	github.com/AviaryDevs/solovey-platform v0.2.0
 	github.com/anytls/sing-anytls v0.0.11
 	github.com/coder/websocket v1.8.14

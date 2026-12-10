@@ -8,6 +8,8 @@ github.com/AviaryDevs/sing-quic v0.7.1-0.20261010045634-b2eea8ca8762 h1:aconraCs
 github.com/AviaryDevs/sing-quic v0.7.1-0.20261010045634-b2eea8ca8762/go.mod h1:rJFeVxbEej2iuyeCJ3drKW+p5rOgtLIW3XhZ6ty7Fig=
 github.com/AviaryDevs/solovey-host v0.12.11 h1:suyWYsjCXJUEO9GVr4rEAvyVdz0D9DD8yRMO4ASJj4k=
 github.com/AviaryDevs/solovey-host v0.12.11/go.mod h1:iT3hTnspkhFPNJ2W3fu41plWmM4UAOcOytUHoytXDpk=
+github.com/AviaryDevs/solovey-host v0.12.12 h1:3xU45i8yj6I3iVGkKx8asmStcF9Eo2DMT6mJCW/RI1U=
+github.com/AviaryDevs/solovey-host v0.12.12/go.mod h1:iT3hTnspkhFPNJ2W3fu41plWmM4UAOcOytUHoytXDpk=
 github.com/AviaryDevs/solovey-platform v0.2.0 h1:UmSSqK9M3fa0zJCRxHUfiQ7+5k9gcN5Gb/LuttldGfY=
 github.com/AviaryDevs/solovey-platform v0.2.0/go.mod h1:aeNnqOzdqmy5+JhZ7UxM54m9QYQi2S7uk4WHgHAs8HA=
 github.com/ajg/form v1.5.1 h1:t9c7v8JUKu/XxOGBU0yjNpaMloxGEJhUkqFRq0ibGeU=
