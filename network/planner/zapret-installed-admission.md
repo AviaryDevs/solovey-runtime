@@ -1,7 +1,7 @@
 # Installed Zapret admission and ownership
 
 For the current configuration and qualified transports, see
-[installed Zapret ownership](../../docs/zapret-installed.md).
+[installed Zapret ownership](https://github.com/AviaryDevs/solovey-ui/blob/main/docs/zapret-installed.md).
 
 ## Stock OS boundary
 

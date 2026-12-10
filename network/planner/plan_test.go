@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/AviaryDevs/solovey-ui/componenthost/hostref"
-	platform "github.com/AviaryDevs/solovey-ui/internal/deployment"
+	"github.com/AviaryDevs/solovey-host/hostref"
+	"github.com/AviaryDevs/solovey-platform/capability"
 )
 
 func fixture() (Intent, Facts) {
@@ -18,7 +18,7 @@ func fixture() (Intent, Facts) {
 	intent := Intent{HostRef: hostref.Local(), Owner: "server-protection", ResourceRef: "managed-table:inet:solovey_protection",
 		DesiredRevision: hash("policy"), InputRevision: hash("owner-input"), Purpose: "protection_enforcement", Resources: resources}
 	facts := Facts{HostRef: hostref.Local(), Revision: hash("observation"), CapabilityRevision: hash("adapter"),
-		Capability:        platform.PlatformFact{Availability: platform.Available, Backend: "closed-nft-adapter", Reason: "observed"},
+		Capability:        capability.Fact{Availability: capability.Available, Backend: "closed-nft-adapter", Reason: "observed"},
 		InventoryComplete: true, Resources: clone(resources),
 		Continuity: []Continuity{{ResourceRef: resources[1].ResourceRef, EndpointRevision: resources[1].EndpointRevision, Status: "VERIFIED"}}}
 	return intent, facts
@@ -94,8 +94,8 @@ func TestConflictsBeforeAnyMutation(t *testing.T) {
 		{"remote host", func(i *Intent, _ *Facts) { i.HostRef.ID = "remote" }, InvalidIntent},
 		{"invalid revision", func(i *Intent, _ *Facts) { i.DesiredRevision = "revision" }, InvalidIntent},
 		{"unknown inventory", func(_ *Intent, f *Facts) { f.InventoryComplete = false }, ObservationUnknown},
-		{"capability unavailable", func(_ *Intent, f *Facts) { f.Capability.Availability = platform.Unavailable }, CapabilityUnavailable},
-		{"capability unknown", func(_ *Intent, f *Facts) { f.Capability.Availability = platform.Unknown }, CapabilityUnavailable},
+		{"capability unavailable", func(_ *Intent, f *Facts) { f.Capability.Availability = capability.Unavailable }, CapabilityUnavailable},
+		{"capability unknown", func(_ *Intent, f *Facts) { f.Capability.Availability = capability.Unknown }, CapabilityUnavailable},
 		{"resource disappeared", func(_ *Intent, f *Facts) { f.Resources = f.Resources[1:] }, ResourceGone},
 		{"endpoint changed", func(_ *Intent, f *Facts) { f.Resources[0].EndpointRevision = hash("tcp:8443") }, EndpointChanged},
 		{"resource revision changed", func(_ *Intent, f *Facts) { f.Resources[0].DesiredRevision = hash("new-config") }, EndpointChanged},

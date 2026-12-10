@@ -9,7 +9,8 @@ import (
 
 	"github.com/AviaryDevs/solovey-host/hostref"
 	"github.com/AviaryDevs/solovey-host/network/intent"
-	platform "github.com/AviaryDevs/solovey-ui/internal/deployment"
+	"github.com/AviaryDevs/solovey-platform/capability"
+	"github.com/AviaryDevs/solovey-platform/network/routeevidence"
 )
 
 func zapretFixture() (intent.ZapretPacketPathIntent, Facts) {
@@ -22,7 +23,7 @@ func zapretFixture() (intent.ZapretPacketPathIntent, Facts) {
 	}
 	facts := Facts{
 		HostRef: hostref.Local(), Revision: hash("observation"), CapabilityRevision: hash("adapter"),
-		Capability:        platform.PlatformFact{Availability: platform.Available, Backend: ZapretNamespaceBackend, Reason: "isolated"},
+		Capability:        capability.Fact{Availability: capability.Available, Backend: ZapretNamespaceBackend, Reason: "isolated"},
 		InventoryComplete: true,
 		Zapret: &ZapretFacts{OutboundRef: "direct-a", OutboundRevision: hash("outbound"), Provider: "sing-box",
 			DirectSocket: true, SocketMark: true, NFQueue: true, ConntrackAccounting: true, EgressGuard: true},
@@ -67,7 +68,7 @@ func TestCompileZapretAllocatesFreshBoundedResources(t *testing.T) {
 func TestZapretSystemdBatchSharesOnlyQueueAndEgress(t *testing.T) {
 	a, first := zapretFixture()
 	first.Capability.Backend = ZapretSystemdBackend
-	first.Zapret.InstalledEgress = &ZapretEgress{NamespaceCookie: 11, IfIndex: 2, IPv4Gateway: netip.MustParseAddr("192.0.2.1"), RouteRevision: hash("egress")}
+	first.Zapret.InstalledEgress = &routeevidence.ZapretEgress{NamespaceCookie: 11, IfIndex: 2, IPv4Gateway: netip.MustParseAddr("192.0.2.1"), RouteRevision: hash("egress")}
 	first.Zapret.SystemdSerial = 15
 	first.Zapret.OccupiedQueues = []uint16{8, 17}
 	b := a
@@ -99,7 +100,7 @@ func TestZapretSystemdRoutingMarkPreservesPolicyBits(t *testing.T) {
 	request, facts := zapretFixture()
 	facts.Capability.Backend = ZapretSystemdBackend
 	const configured = uint32(0x40000000)
-	facts.Zapret.InstalledEgress = &ZapretEgress{NamespaceCookie: 11, IfIndex: 2, IPv4Gateway: netip.MustParseAddr("192.0.2.1"), RouteRevision: hash("egress"), RoutingMarkBits: configured}
+	facts.Zapret.InstalledEgress = &routeevidence.ZapretEgress{NamespaceCookie: 11, IfIndex: 2, IPv4Gateway: netip.MustParseAddr("192.0.2.1"), RouteRevision: hash("egress"), RoutingMarkBits: configured}
 	facts.Zapret.SystemdSerial = 15
 	facts.Zapret.ConfiguredSocketMark = configured
 	plan, err := CompileZapret(request, facts)
@@ -123,7 +124,7 @@ func TestZapretSystemdRoutingMarkPreservesPolicyBits(t *testing.T) {
 func TestZapretSystemdBatchAllocatesMoreThanThreeDistinctBindings(t *testing.T) {
 	request, observation := zapretFixture()
 	observation.Capability.Backend = ZapretSystemdBackend
-	observation.Zapret.InstalledEgress = &ZapretEgress{NamespaceCookie: 11, IfIndex: 2,
+	observation.Zapret.InstalledEgress = &routeevidence.ZapretEgress{NamespaceCookie: 11, IfIndex: 2,
 		IPv4Gateway: netip.MustParseAddr("192.0.2.1"), RouteRevision: hash("egress")}
 	requests, facts := make([]intent.ZapretPacketPathIntent, 6), make([]Facts, 6)
 	for i := range requests {
@@ -153,7 +154,7 @@ func TestZapretSystemdScopesUDPAndIPv6ByFamily(t *testing.T) {
 	request.TCPPorts, request.UDPPorts = []uint16{443}, []uint16{18443}
 	facts.Capability.Backend = ZapretSystemdBackend
 	facts.Zapret.SystemdSerial = 1
-	facts.Zapret.InstalledEgress = &ZapretEgress{NamespaceCookie: 11, IfIndex: 2,
+	facts.Zapret.InstalledEgress = &routeevidence.ZapretEgress{NamespaceCookie: 11, IfIndex: 2,
 		IPv4Gateway: netip.MustParseAddr("192.0.2.1"), RouteRevision: hash("egress")}
 	facts.Zapret.SystemdFamilies = &ZapretFamilies{
 		IPv4: ZapretPorts{TCP: []uint16{443}}, IPv6: ZapretPorts{UDP: []uint16{18443}}, RequiresIPv6: true,
@@ -188,7 +189,7 @@ func TestZapretSystemdReturnScopeRequiresRetainedGuard(t *testing.T) {
 	request.NeedsReturn = true
 	facts.Capability.Backend = ZapretSystemdBackend
 	facts.Zapret.SystemdSerial = 7
-	facts.Zapret.InstalledEgress = &ZapretEgress{NamespaceCookie: 11, IfIndex: 2,
+	facts.Zapret.InstalledEgress = &routeevidence.ZapretEgress{NamespaceCookie: 11, IfIndex: 2,
 		IPv4Gateway: netip.MustParseAddr("192.0.2.1"), IPv6Gateway: netip.MustParseAddr("2001:db8::1"), RouteRevision: hash("egress")}
 	facts.Zapret.SystemdFamilies = &ZapretFamilies{
 		IPv4: ZapretPorts{TCP: []uint16{443, 853}, ReplyTCP: []uint16{443}},
@@ -239,7 +240,7 @@ func TestZapretCompactScopesRequireExactFamilyUnionAndDisjointReplies(t *testing
 	facts.Capability.Backend = ZapretSystemdBackend
 	facts.Zapret.SystemdSerial = 7
 	facts.Zapret.SystemdReplyGuard = true
-	facts.Zapret.InstalledEgress = &ZapretEgress{NamespaceCookie: 11, IfIndex: 2,
+	facts.Zapret.InstalledEgress = &routeevidence.ZapretEgress{NamespaceCookie: 11, IfIndex: 2,
 		IPv4Gateway: netip.MustParseAddr("192.0.2.1"), IPv6Gateway: netip.MustParseAddr("2001:db8::1"), RouteRevision: hash("egress")}
 	facts.Zapret.SystemdFamilies = &ZapretFamilies{
 		IPv4: ZapretPorts{TCPRanges: []intent.PortInterval{span(443, 500), span(1000, 1999)}, ReplyTCPRanges: []intent.PortInterval{span(470, 480), span(1400, 1600)}},
@@ -285,7 +286,7 @@ func TestInstalledZapretScopeBindsEgressAndRejectsProbe(t *testing.T) {
 	facts.Capability.Backend = ZapretInstalledBackend
 	_, err = CompileZapret(request, facts)
 	requireReason(t, err, CapabilityUnavailable)
-	facts.Zapret.InstalledEgress = &ZapretEgress{NamespaceCookie: 11, IfIndex: 2, IPv4Gateway: netip.MustParseAddr("192.0.2.1"), RouteRevision: hash("egress")}
+	facts.Zapret.InstalledEgress = &routeevidence.ZapretEgress{NamespaceCookie: 11, IfIndex: 2, IPv4Gateway: netip.MustParseAddr("192.0.2.1"), RouteRevision: hash("egress")}
 	plan, err := CompileZapret(request, facts)
 	if err != nil {
 		t.Fatal(err)
@@ -349,7 +350,7 @@ func TestInstalledZapretDoesNotReuseRoutingMarkSelectors(t *testing.T) {
 	request, facts := zapretFixture()
 	facts.Capability.Backend = ZapretInstalledBackend
 	facts.Zapret.ReservedMarkBits = ^uint32(0x3f)
-	facts.Zapret.InstalledEgress = &ZapretEgress{
+	facts.Zapret.InstalledEgress = &routeevidence.ZapretEgress{
 		NamespaceCookie: 11, IfIndex: 2, IPv4Gateway: netip.MustParseAddr("192.0.2.1"),
 		RouteRevision: hash("egress"), RoutingMarkBits: 3,
 	}
@@ -368,7 +369,7 @@ func TestInstalledZapretDoesNotReuseRoutingMarkSelectors(t *testing.T) {
 func TestSystemdZapretPacketMarkMaskExcludesSerial(t *testing.T) {
 	request, facts := zapretFixture()
 	facts.Capability.Backend = ZapretSystemdBackend
-	facts.Zapret.InstalledEgress = &ZapretEgress{
+	facts.Zapret.InstalledEgress = &routeevidence.ZapretEgress{
 		NamespaceCookie: 11, IfIndex: 2, IPv4Gateway: netip.MustParseAddr("192.0.2.1"), RouteRevision: hash("egress"),
 	}
 	facts.Zapret.SystemdSerial = ZapretMaxSerial

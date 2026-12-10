@@ -1,7 +1,7 @@
 # Local Network Planner
 
 The Host module owns the shared intent and planning contracts. This package
-implements the local Planner used by the Product: `Compile` coordinates the
+implements the shared local Planner: `Compile` coordinates the
 managed protection table, and `CompileZapret` coordinates the owned packet path
 from a typed binding and fresh host facts. Neither interprets Routing or DNS
 policy, probes a host, executes a command or persists desired state. The existing

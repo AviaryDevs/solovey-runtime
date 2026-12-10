@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/AviaryDevs/solovey-host/network/intent"
+	"github.com/AviaryDevs/solovey-platform/network/routeevidence"
 )
 
 // ZapretNamespaceBackend is the qualification-only adapter. No production
@@ -55,14 +56,14 @@ type ZapretFacts struct {
 	EgressGuard                               bool
 	ReservedMarkBits, ConfiguredSocketMark    uint32
 	OccupiedQueues                            []uint16
-	InstalledEgress                           *ZapretEgress   `json:",omitempty"`
-	SystemdSerial                             uint32          `json:",omitempty"`
-	SystemdQueue                              uint16          `json:",omitempty"` // assigned by CompileZapretSystemdBatch
-	SystemdFamilies                           *ZapretFamilies `json:",omitempty"`
-	SystemdBindInterface                      bool            `json:",omitempty"`
-	SystemdAutoDetectInterface                bool            `json:",omitempty"`
-	SystemdReplyGuard                         bool            `json:",omitempty"`
-	SystemdSource4, SystemdSource6            netip.Addr      `json:",omitzero"`
+	InstalledEgress                           *routeevidence.ZapretEgress `json:",omitempty"`
+	SystemdSerial                             uint32                      `json:",omitempty"`
+	SystemdQueue                              uint16                      `json:",omitempty"` // assigned by CompileZapretSystemdBatch
+	SystemdFamilies                           *ZapretFamilies             `json:",omitempty"`
+	SystemdBindInterface                      bool                        `json:",omitempty"`
+	SystemdAutoDetectInterface                bool                        `json:",omitempty"`
+	SystemdReplyGuard                         bool                        `json:",omitempty"`
+	SystemdSource4, SystemdSource6            netip.Addr                  `json:",omitzero"`
 }
 
 type ZapretPorts struct {
@@ -189,27 +190,6 @@ func zapretPortIntervals(ports []uint16, ranges []intent.PortInterval) []intent.
 	return result
 }
 
-type ZapretEgress struct {
-	NamespaceCookie uint64
-	IfIndex         int32
-	// A zero address means that family has no admitted gateway in table main.
-	IPv4Gateway, IPv6Gateway netip.Addr
-	// RoutingMarkBits includes kernel RPDB selectors, not firewall writers.
-	RoutingMarkBits uint32
-	RouteRevision   string
-}
-
-func (e ZapretEgress) valid() bool {
-	return e.NamespaceCookie != 0 && e.IfIndex > 0 && digest(e.RouteRevision) &&
-		(e.IPv4Gateway.IsValid() || e.IPv6Gateway.IsValid()) &&
-		(!e.IPv4Gateway.IsValid() || e.IPv4Gateway.Is4() && zapretGateway(e.IPv4Gateway)) &&
-		(!e.IPv6Gateway.IsValid() || e.IPv6Gateway.Is6() && !e.IPv6Gateway.Is4In6() && zapretGateway(e.IPv6Gateway))
-}
-
-func zapretGateway(addr netip.Addr) bool {
-	return addr.Zone() == "" && (addr.IsGlobalUnicast() || addr.IsLinkLocalUnicast())
-}
-
 type ZapretPlan struct {
 	plan        Plan
 	intent      intent.ZapretPacketPathIntent
@@ -333,9 +313,9 @@ func (s ZapretSocketScope) OutboundRef() string  { return s.plan.intent.Outbound
 func (s ZapretSocketScope) StrategyRevision() string {
 	return s.plan.intent.StrategyRevision
 }
-func (s ZapretSocketScope) Egress() ZapretEgress {
+func (s ZapretSocketScope) Egress() routeevidence.ZapretEgress {
 	if !s.Valid() {
-		return ZapretEgress{}
+		return routeevidence.ZapretEgress{}
 	}
 	return *s.plan.plan.facts.Zapret.InstalledEgress
 }
@@ -382,7 +362,7 @@ func CompileZapretSystemdBatch(requests []intent.ZapretPacketPathIntent, facts [
 		return nil, conflict(ResourceConflict, "zapret socket mark serials")
 	}
 	var queue uint16
-	var egress ZapretEgress
+	var egress routeevidence.ZapretEgress
 	plans := make([]ZapretPlan, 0, len(requests))
 	marks := make(map[uint32]bool, len(requests))
 	refs := make(map[string]bool, len(requests))
@@ -443,13 +423,13 @@ func compileZapret(request intent.ZapretPacketPathIntent, facts Facts, sharedQue
 			return ZapretPlan{}, conflict(CapabilityUnavailable, ref)
 		}
 	case ZapretInstalledBackend:
-		if z.InstalledEgress == nil || !z.InstalledEgress.valid() {
+		if z.InstalledEgress == nil || !z.InstalledEgress.Valid() {
 			return ZapretPlan{}, conflict(CapabilityUnavailable, ref)
 		}
 		table = "inet:" + ZapretInstalledTable
 		guard = fmt.Sprintf("nf-postrouting:netns:%d", z.InstalledEgress.NamespaceCookie)
 	case ZapretSystemdBackend:
-		if z.InstalledEgress == nil || !z.InstalledEgress.valid() || !z.InstalledEgress.IPv4Gateway.IsValid() ||
+		if z.InstalledEgress == nil || !z.InstalledEgress.Valid() || !z.InstalledEgress.IPv4Gateway.IsValid() ||
 			z.SystemdSerial == 0 || z.SystemdSerial > ZapretMaxSerial {
 			return ZapretPlan{}, conflict(CapabilityUnavailable, ref)
 		}

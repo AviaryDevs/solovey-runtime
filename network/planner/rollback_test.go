@@ -3,7 +3,7 @@ package planner
 import (
 	"testing"
 
-	"github.com/AviaryDevs/solovey-ui/componenthost/hostref"
+	"github.com/AviaryDevs/solovey-host/hostref"
 )
 
 func TestRollbackAdmissionRequiresExactLocalOwnedIdentity(t *testing.T) {

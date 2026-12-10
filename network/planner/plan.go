@@ -3,16 +3,15 @@
 package planner
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	canonical "github.com/AviaryDevs/solovey-host/network/planning"
 	"sort"
 	"strings"
 
+	"github.com/AviaryDevs/solovey-host/hostref"
 	networkintent "github.com/AviaryDevs/solovey-host/network/intent"
-	"github.com/AviaryDevs/solovey-ui/componenthost/hostref"
-	platform "github.com/AviaryDevs/solovey-ui/internal/deployment"
+	canonical "github.com/AviaryDevs/solovey-host/network/planning"
+	"github.com/AviaryDevs/solovey-host/networkidentity"
+	"github.com/AviaryDevs/solovey-platform/capability"
 )
 
 const Schema = canonical.Schema
@@ -57,15 +56,15 @@ type Continuity = canonical.Continuity
 // The owner determines continuity policy. Revision changes invalidate preview,
 // including a change that happens to produce identical platform bytes.
 type Facts struct {
-	HostRef            hostref.Ref           `json:"hostRef"`
-	Revision           string                `json:"revision"`
-	CapabilityRevision string                `json:"capabilityRevision"`
-	Capability         platform.PlatformFact `json:"capability"`
-	InventoryComplete  bool                  `json:"inventoryComplete"`
-	Resources          []ResourceBinding     `json:"resources"`
-	Allocations        []Allocation          `json:"allocations"`
-	Continuity         []Continuity          `json:"continuity"`
-	Zapret             *ZapretFacts          `json:"zapret,omitempty"`
+	HostRef            hostref.Ref       `json:"hostRef"`
+	Revision           string            `json:"revision"`
+	CapabilityRevision string            `json:"capabilityRevision"`
+	Capability         capability.Fact   `json:"capability"`
+	InventoryComplete  bool              `json:"inventoryComplete"`
+	Resources          []ResourceBinding `json:"resources"`
+	Allocations        []Allocation      `json:"allocations"`
+	Continuity         []Continuity      `json:"continuity"`
+	Zapret             *ZapretFacts      `json:"zapret,omitempty"`
 }
 
 // Plan is immutable across the public boundary. Accessors return copies.
@@ -113,7 +112,7 @@ func validatePlanInputs(intent Intent, facts Facts) error {
 		len(facts.Resources) > 4096 || len(facts.Allocations) > 8192 || len(facts.Continuity) > 4096 {
 		return conflict(ObservationUnknown, intent.ResourceRef)
 	}
-	if facts.Capability.Availability != platform.Available || !token(facts.Capability.Backend, 96) || !digest(facts.CapabilityRevision) {
+	if facts.Capability.Availability != capability.Available || !token(facts.Capability.Backend, 96) || !digest(facts.CapabilityRevision) {
 		return conflict(CapabilityUnavailable, intent.ResourceRef)
 	}
 	return checkBindings(intent, facts)
@@ -321,9 +320,7 @@ func clone[T any](value T) T {
 }
 
 func revision(value any) string {
-	data, _ := json.Marshal(value)
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return networkidentity.Revision(value)
 }
 
 func digest(value string) bool {
