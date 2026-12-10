@@ -17,14 +17,16 @@ jobs:
     name: Runtime (${{ matrix.os }}, ${{ matrix.provider.name }})
     runs-on: ${{ matrix.os }}
     env:
+      CGO_ENABLED: '1'
       GOFLAGS: -mod=readonly -modfile=${{ matrix.provider.modfile }}
+      RUNTIME_TAGS: ${{ matrix.provider.tags }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
         provider:
-          - {name: Official, modfile: go.mod, sums: go.sum, tags: ''}
-          - {name: Extended, modfile: go.extended.mod, sums: go.extended.sum, tags: shtorm_extended}
+          - {name: Official, modfile: go.mod, sums: go.sum, tags: 'with_quic,with_grpc,with_utls,with_acme,with_gvisor,with_tailscale'}
+          - {name: Extended, modfile: go.extended.mod, sums: go.extended.sum, tags: 'shtorm_extended,with_quic,with_grpc,with_utls,with_acme,with_gvisor,with_tailscale,with_openconnect,with_openvpn'}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -34,4 +36,6 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: ${{ matrix.provider.sums }}
       - run: go mod verify
-      - run: go test -race -count=1 -timeout=5m -tags=${{ matrix.provider.tags }} ./...
+      - name: Test the selected provider and feature tags
+        shell: bash
+        run: go test -race -count=1 -timeout=10m -tags "$RUNTIME_TAGS" ./...

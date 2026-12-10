@@ -7,9 +7,16 @@ stay with the composing operation. `config/rules` validates route and DNS
 rules against the selected provider and projects only proven legacy rule
 upgrades. It does not write the original configuration or approve a candidate.
 
-Run independent owner checks with `GOWORK=off`, `go mod verify` and
-`go test -mod=readonly -race ./...`. To select Extended, run the same checks
-with `-modfile=go.extended.mod` and run tests with `-tags shtorm_extended`.
+`core/runtime` composes a single embedded provider, owns its generation,
+applies local managed objects, and releases resources on failed start or stop.
+The consumer supplies its log and IP observation adapters, the owned cache
+directory, and trusted build input for provider source verification. Runtime
+does not use a Panel store, install an engine or grant caller authority.
+
+Run independent owner checks with `GOWORK=off`, `go mod verify`, and the race
+test matrix in [Runtime source CI](.github/workflows/source.yml). The matrix
+uses the actual Official and Extended feature tags, including QUIC. Extended
+uses `go.extended.mod` and its own sums without changing the Official lock.
 The exact provider replacements belong to each consumer's build root; Go
 does not inherit replacements from this library.
 Library versions are build inputs, not Solovey product releases.

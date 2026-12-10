@@ -1,0 +1,62 @@
+{
+  "schema": "solovey.core-provider-pins/v1",
+  "defaultProvider": "sing-box",
+  "buildFlavors": [
+    {
+      "id": "sing-box",
+      "modFile": "go.mod",
+      "buildTags": [],
+      "sourceRevision": "d127962a18c5a4ad5d56af0f4ed80a71bdb6e55f"
+    },
+    {
+      "id": "shtorm-extended",
+      "modFile": "go.extended.mod",
+      "providerTag": "shtorm_extended",
+      "buildTags": [
+        "shtorm_extended",
+        "with_gvisor",
+        "with_openconnect",
+        "with_openvpn"
+      ],
+      "sourceRevision": "93a6b5253918400a6e6bdeaae397a4563144d309"
+    }
+  ],
+  "sources": [
+    {
+      "id": "sing-box",
+      "name": "Official",
+      "providerVersion": "v1.14.3-0.20261126015043-d127962a18c5",
+      "runtimeSemanticVersion": "1.14.2",
+      "module": "github.com/AviaryDevs/sing-box",
+      "moduleSum": "h1:sZxKih0vFZSqtOAI3ojm4WIBqJEfBNHM4sKpVLFwmG8=",
+      "sourceRepository": "https://github.com/AviaryDevs/sing-box",
+      "sourceRevision": "d127962a18c5a4ad5d56af0f4ed80a71bdb6e55f",
+      "upstreamRepository": "https://github.com/SagerNet/sing-box",
+      "upstreamRevision": "af6e64c3b69e6132ebaee0e1a3d24e93903f6709"
+    },
+    {
+      "id": "shtorm-extended",
+      "name": "Shtorm Extended",
+      "providerVersion": "v1.14.3-extended-2.7.3",
+      "runtimeSemanticVersion": "1.14.3",
+      "module": "github.com/shtorm-7/sing-box-extended",
+      "moduleSum": "h1:Jo0rEFOGXZt+2QEkx0wSQPBDg750I4ad1oSKvOtCe5E=",
+      "sourceRepository": "https://github.com/shtorm-7/sing-box-extended",
+      "sourceRevision": "d9442d14b19ddd02605bf3ee893a171947038e19",
+      "upstreamRepository": "https://github.com/SagerNet/sing-box",
+      "upstreamRevision": "7054cac5124465ffdb145870d7c01885566711b1"
+    },
+    {
+      "id": "shtorm-extended",
+      "name": "Shtorm Extended",
+      "providerVersion": "v0.0.0-20261201132938-93a6b5253918",
+      "runtimeSemanticVersion": "1.14.3",
+      "module": "github.com/AviaryDevs/sing-box-extended",
+      "moduleSum": "h1:gGvJfULvA1E4PEo9ujK/D6vmXC3dBZChpYD4Ma6CHmE=",
+      "sourceRepository": "https://github.com/AviaryDevs/sing-box-extended",
+      "sourceRevision": "93a6b5253918400a6e6bdeaae397a4563144d309",
+      "upstreamRepository": "https://github.com/shtorm-7/sing-box-extended",
+      "upstreamRevision": "d9442d14b19ddd02605bf3ee893a171947038e19"
+    }
+  ]
+}
