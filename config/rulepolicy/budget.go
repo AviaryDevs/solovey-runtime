@@ -1,4 +1,4 @@
-// Package rulepolicy owns the shared product budget for recursive core rules.
+// Package rulepolicy owns the shared budget for recursive Core rules.
 package rulepolicy
 
 const (

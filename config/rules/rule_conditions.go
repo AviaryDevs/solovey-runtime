@@ -1,12 +1,15 @@
-package validation
+// Package rules validates recursive Core rule conditions and projects proven
+// legacy rule upgrades without publishing or persisting a configuration.
+package rules
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/AviaryDevs/solovey-ui/internal/singbox/diagnostics"
-	"github.com/AviaryDevs/solovey-ui/internal/singbox/rulepolicy"
+
+	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
+	"github.com/AviaryDevs/solovey-runtime/config/rulepolicy"
 
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"

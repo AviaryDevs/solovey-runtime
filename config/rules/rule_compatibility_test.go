@@ -1,4 +1,4 @@
-package validation
+package rules
 
 import (
 	"bytes"
@@ -7,11 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/AviaryDevs/solovey-runtime/testsupport/nestedrules"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -19,8 +18,7 @@ import (
 )
 
 func TestImmutableBaselineRuleUpgrade(t *testing.T) {
-	dir := filepath.Join("testdata", "nested_rules_v2026.3.3")
-	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	data, err := nestedrules.Read("manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +44,7 @@ func TestImmutableBaselineRuleUpgrade(t *testing.T) {
 			if f.Commit != "3523eeea9f91c091ab3f0fbdb94c3955e37798b4" || f.Core != "v1.13.18" || !f.StoreAccepted || !f.DecoderAccepted {
 				t.Fatal("not accepted immutable old state")
 			}
-			source, err := os.ReadFile(filepath.Join(dir, f.File))
+			source, err := nestedrules.Read(f.File)
 			if err != nil {
 				t.Fatal(err)
 			}

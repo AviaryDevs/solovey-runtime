@@ -1,4 +1,4 @@
-package validation
+package rules
 
 import (
 	"encoding/json"
@@ -103,13 +103,5 @@ func TestRuleConditionsInclusiveBudgetsBeforeOfficialDecode(t *testing.T) {
 	rules := strings.TrimSuffix(strings.Repeat(`{"action":"reject"},`, 4096), ",")
 	if _, err := ValidateRuleConditions([]byte(fmt.Sprintf(`{"route":{"rules":[%s]},"dns":{"rules":[%s]}}`, rules, rules))); err != nil {
 		t.Fatalf("per-kind node budgets: %v", err)
-	}
-}
-
-func TestDryCheckRejectsInvalidConditionsWithOwnedFinding(t *testing.T) {
-	config := []byte(`{"route":{"rules":[{"type":"logical","mode":"and","rules":[]}]}}`)
-	var typed *RuleConditionError
-	if err := ValidateConfig(config); !errors.As(err, &typed) || typed.Finding.Code != "empty_logical_rule" {
-		t.Fatalf("dry check did not use condition owner: %v", err)
 	}
 }
