@@ -11,15 +11,20 @@ permissions:
 
 env:
   GOWORK: 'off'
-  GOFLAGS: -mod=readonly
 
 jobs:
   runtime-source:
+    name: Runtime (${{ matrix.os }}, ${{ matrix.provider.name }})
     runs-on: ${{ matrix.os }}
+    env:
+      GOFLAGS: -mod=readonly -modfile=${{ matrix.provider.modfile }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
+        provider:
+          - {name: Official, modfile: go.mod, sums: go.sum, tags: ''}
+          - {name: Extended, modfile: go.extended.mod, sums: go.extended.sum, tags: shtorm_extended}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -27,5 +32,6 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: ${{ matrix.provider.sums }}
       - run: go mod verify
-      - run: go test -race -count=1 -timeout=5m ./...
+      - run: go test -race -count=1 -timeout=5m -tags=${{ matrix.provider.tags }} ./...

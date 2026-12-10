@@ -1,0 +1,2 @@
+# Historical samples are compared byte for byte with their published source.
+testsupport/nestedrules/testdata/nested_rules_v2026.3.3/*.json -text
