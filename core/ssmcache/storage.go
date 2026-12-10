@@ -13,17 +13,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/AviaryDevs/solovey-ui/config/storage"
 	"github.com/sagernet/sing-box/service/ssmapi"
 )
-
-func Root() string {
-	name, err := filepath.Abs(filepath.Join(storage.GetDBFolderPath(), "ssm"))
-	if err != nil {
-		return ""
-	}
-	return name
-}
 
 // PreparePrivate is used only during owner-approved restore publication. Dry
 // construction, validation and restore rehearsal never call it.
@@ -41,9 +32,11 @@ type Store struct {
 	access         sync.Mutex
 }
 
-func New(name string) (*Store, error) {
-	root := Root()
-	if root == "" || !filepath.IsAbs(name) || strings.ContainsAny(name, "\x00\r\n") {
+// New opens a cache scoped to the deployment owner's absolute private root.
+// Inspecting a cache never creates its root or changes recoverable state.
+func New(root, name string) (*Store, error) {
+	if !filepath.IsAbs(root) || root != filepath.Clean(root) || root == filepath.Dir(root) || strings.ContainsAny(root, "\x00\r\n") ||
+		!filepath.IsAbs(name) || strings.ContainsAny(name, "\x00\r\n") {
 		return nil, errors.New("SSM_CACHE_PATH_UNOWNED")
 	}
 	relative, err := filepath.Rel(root, filepath.Clean(name))

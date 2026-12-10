@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	corelogging "github.com/AviaryDevs/solovey-ui/core/logging"
-	"github.com/AviaryDevs/solovey-ui/util/common"
-	"github.com/AviaryDevs/solovey-ui/util/redact"
+	"github.com/AviaryDevs/solovey-host/redact"
+	corelogging "github.com/AviaryDevs/solovey-runtime/core/logging"
+	security "github.com/AviaryDevs/solovey-runtime/internal/security"
 	"github.com/sagernet/sing-box/adapter"
 	boxservice "github.com/sagernet/sing-box/adapter/service"
 	"github.com/sagernet/sing-box/daemon"
@@ -71,11 +71,11 @@ func preparePrivateAPI(ctx context.Context, options *option.Options) (context.Co
 			return ctx, nil, errors.New("reserved runtime tag")
 		}
 	}
-	secret, err := common.SecureRandom(64)
+	secret, err := security.SecureRandom(64)
 	if err != nil {
 		return ctx, nil, errors.New("runtime credential generation failed")
 	}
-	generation, err := common.RandomUUID()
+	generation, err := security.RandomUUID()
 	if err != nil {
 		return ctx, nil, errors.New("runtime identity generation failed")
 	}

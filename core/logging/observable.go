@@ -5,11 +5,12 @@ import (
 	"os"
 	"time"
 
-	suiLog "github.com/AviaryDevs/solovey-ui/logger"
-
+	"github.com/AviaryDevs/solovey-host/redact"
 	"github.com/sagernet/sing-box/log"
 	F "github.com/sagernet/sing/common/format"
 )
+
+const maxMessageBytes = 16 * 1024
 
 type observableLogger struct {
 	*defaultFactory
@@ -26,30 +27,21 @@ func (l *observableLogger) Log(ctx context.Context, level log.Level, args []any)
 	if l.closed {
 		return
 	}
-	msg := suiLog.SanitizeMessage(l.sanitize(F.ToString(args...)))
-	tag := suiLog.SanitizeMessage(l.sanitize(l.tag))
-	switch panelLevel(level) {
-	case log.LevelInfo:
-		suiLog.CoreInfo(tag, msg)
-	case log.LevelWarn:
-		suiLog.CoreWarning(tag, msg)
-	case log.LevelPanic:
-	case log.LevelFatal:
-	case log.LevelError:
-		suiLog.CoreError(tag, msg)
-	default:
-		suiLog.CoreDebug(tag, msg)
+	msg := redact.StringLimit(l.sanitize(F.ToString(args...)), maxMessageBytes)
+	tag := redact.StringLimit(l.sanitize(l.tag), maxMessageBytes)
+	if l.sink != nil {
+		l.sink.Log(panelLevel(level), tag, msg)
 	}
 	l.observer.Emit(log.Entry{
 		Level:   level,
 		Message: msg,
 	})
 	if l.platformWriter != nil {
-		message := l.formatter.Format(ctx, level, suiLog.SanitizeMessage(l.sanitize(l.tag)), msg, time.Now())
-		l.platformWriter.WriteMessage(level, suiLog.SanitizeMessage(message))
+		message := l.formatter.Format(ctx, level, tag, msg, time.Now())
+		l.platformWriter.WriteMessage(level, redact.StringLimit(message, maxMessageBytes))
 	}
 	if (l.filePath != "" || l.writer != os.Stderr) && l.writer != nil {
-		message := l.formatter.Format(ctx, level, suiLog.SanitizeMessage(l.sanitize(l.tag)), msg, time.Now())
+		message := l.formatter.Format(ctx, level, tag, msg, time.Now())
 		_, _ = l.writer.Write([]byte(message))
 	}
 }

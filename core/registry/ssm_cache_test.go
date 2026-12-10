@@ -16,16 +16,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AviaryDevs/solovey-ui/core/box"
-	"github.com/AviaryDevs/solovey-ui/core/registry"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/ssmcache"
+	"github.com/AviaryDevs/solovey-runtime/core/box"
+	"github.com/AviaryDevs/solovey-runtime/core/registry"
+	"github.com/AviaryDevs/solovey-runtime/core/ssmcache"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 )
 
-func ssmBox(t *testing.T, cache string, port int) *box.Box {
+func ssmBox(t *testing.T, root, cache string, port int) *box.Box {
 	t.Helper()
-	ctx := registry.Context(context.Background())
+	ctx := registry.Context(registry.WithSSMCacheRoot(t.Context(), root))
 	raw, _ := json.Marshal(map[string]any{"log": map[string]bool{"disabled": false}, "inbounds": []any{map[string]any{"type": "shadowsocks", "tag": "managed", "listen": "127.0.0.1", "listen_port": 0, "method": "aes-128-gcm", "managed": true}}, "services": []any{map[string]any{"type": "ssm-api", "tag": "ssm", "listen": "127.0.0.1", "listen_port": port, "servers": map[string]string{"/main": "managed"}, "cache_path": cache}}})
 	var options option.Options
 	if err := options.UnmarshalJSONContext(ctx, raw); err != nil {
@@ -138,9 +138,9 @@ func TestRealmServiceNativeAuthenticationAndClosedGeneration(t *testing.T) {
 func TestSSMBoxCorruptCacheFailClosedWithoutPanicOrPublication(t *testing.T) {
 	for _, data := range []string{"null", `{"endpoints":{"/main":null}}`, "{"} {
 		t.Run(data, func(t *testing.T) {
-			t.Setenv("SUI_DB_FOLDER", t.TempDir())
-			name := filepath.Join(ssmcache.Root(), "state.json")
-			store, err := ssmcache.New(name)
+			root := filepath.Join(t.TempDir(), "ssm")
+			name := filepath.Join(root, "state.json")
+			store, err := ssmcache.New(root, name)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -150,7 +150,7 @@ func TestSSMBoxCorruptCacheFailClosedWithoutPanicOrPublication(t *testing.T) {
 			if err = os.WriteFile(name, []byte(data), 0600); err != nil {
 				t.Fatal(err)
 			}
-			b := ssmBox(t, name, 0)
+			b := ssmBox(t, root, name, 0)
 			observed := &ssmListenerObservation{}
 			b.LogFactory().AttachPlatformWriter(observed)
 			if err = b.Start(); err == nil {
@@ -169,11 +169,11 @@ func TestSSMBoxCorruptCacheFailClosedWithoutPanicOrPublication(t *testing.T) {
 }
 
 func TestSSMBoxRestartRestoresOfficialAuthenticationAndCounters(t *testing.T) {
-	t.Setenv("SUI_DB_FOLDER", t.TempDir())
-	name := filepath.Join(ssmcache.Root(), "state.json")
+	root := filepath.Join(t.TempDir(), "ssm")
+	name := filepath.Join(root, "state.json")
 	credential := rand.Text()
 	data, _ := json.Marshal(map[string]any{"endpoints": map[string]any{"/main": map[string]any{"global_uplink": 17, "user_uplink": map[string]int{"fixture": 9}, "users": map[string]string{"fixture": credential}}}})
-	store, err := ssmcache.New(name)
+	store, err := ssmcache.New(root, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestSSMBoxRestartRestoresOfficialAuthenticationAndCounters(t *testing.T) {
 	client := http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
 	for restart := 0; restart < 2; restart++ {
-		b := ssmBox(t, name, 0)
+		b := ssmBox(t, root, name, 0)
 		observed := &ssmListenerObservation{}
 		b.LogFactory().AttachPlatformWriter(observed)
 		if err = b.Start(); err != nil {
@@ -240,9 +240,9 @@ func TestSSMBoxRestartRestoresOfficialAuthenticationAndCounters(t *testing.T) {
 }
 
 func TestSSMBoxPartialStartFailurePreservesCacheAndAbsentCacheIsOptional(t *testing.T) {
-	t.Setenv("SUI_DB_FOLDER", t.TempDir())
-	name := filepath.Join(ssmcache.Root(), "state.json")
-	store, err := ssmcache.New(name)
+	root := filepath.Join(t.TempDir(), "ssm")
+	name := filepath.Join(root, "state.json")
+	store, err := ssmcache.New(root, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestSSMBoxPartialStartFailurePreservesCacheAndAbsentCacheIsOptional(t *test
 		t.Fatal(err)
 	}
 	defer l.Close()
-	b := ssmBox(t, name, l.Addr().(*net.TCPAddr).Port)
+	b := ssmBox(t, root, name, l.Addr().(*net.TCPAddr).Port)
 	if err = b.Start(); err == nil {
 		t.Fatal("occupied service listener accepted")
 	}
@@ -264,14 +264,14 @@ func TestSSMBoxPartialStartFailurePreservesCacheAndAbsentCacheIsOptional(t *test
 	if !bytes.Equal(got, preimage) {
 		t.Fatal("partial startup saved cache")
 	}
-	b = ssmBox(t, "", 0)
+	b = ssmBox(t, "", "", 0)
 	if err = b.Start(); err != nil {
 		t.Fatal("absent cache changed service startup", err)
 	}
 	if err = b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	entries, _ := os.ReadDir(ssmcache.Root())
+	entries, _ := os.ReadDir(root)
 	if len(entries) != 1 {
 		t.Fatal("absent optional cache persisted state")
 	}

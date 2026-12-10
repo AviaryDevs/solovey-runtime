@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/AviaryDevs/solovey-ui/util/redact"
+	"github.com/AviaryDevs/solovey-host/redact"
 	"github.com/sagernet/sing-box/daemon"
 )
 

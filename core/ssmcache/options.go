@@ -10,12 +10,12 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/AviaryDevs/solovey-ui/internal/singbox/diagnostics"
+	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 )
 
-func NamespaceKey(name string) string {
+func NamespaceKey(root, name string) string {
 	name = filepath.Clean(name)
-	if relative, err := filepath.Rel(Root(), name); err == nil && isRestoreSeed(relative) {
+	if relative, err := filepath.Rel(root, name); err == nil && isRestoreSeed(relative) {
 		name += ".state"
 	}
 	if runtime.GOOS == "windows" {
@@ -46,12 +46,12 @@ func Path(raw []byte) (string, error) {
 	return "", nil
 }
 
-func OptionsFindings(path string, raw []byte) []diagnostics.Finding {
+func OptionsFindings(root, path string, raw []byte) []diagnostics.Finding {
 	name, err := Path(raw)
 	code := "SSM_CACHE_PATH_REJECTED"
 	if err == nil && name != "" {
 		var store *Store
-		store, err = New(name)
+		store, err = New(root, name)
 		if err == nil {
 			_, err = store.Read(context.Background())
 			if errors.Is(err, os.ErrNotExist) {
@@ -69,16 +69,16 @@ func OptionsFindings(path string, raw []byte) []diagnostics.Finding {
 		Message: "SSM credentials require bounded valid state in a private regular cache below the deployment data directory's ssm owner folder. Preserve the old state and correct its owned path or cache contents before retrying.", MigrationOutcome: diagnostics.ManualRequired, OperatorActionRequired: true}}
 }
 
-func ConfigFindings(source []byte) []diagnostics.Finding {
-	var root struct {
+func ConfigFindings(root string, source []byte) []diagnostics.Finding {
+	var config struct {
 		Services []json.RawMessage `json:"services"`
 	}
-	if json.Unmarshal(source, &root) != nil {
+	if json.Unmarshal(source, &config) != nil {
 		return nil
 	}
 	result := []diagnostics.Finding{}
 	seen := map[string]bool{}
-	for i, raw := range root.Services {
+	for i, raw := range config.Services {
 		var service struct {
 			Type string `json:"type"`
 		}
@@ -86,10 +86,10 @@ func ConfigFindings(source []byte) []diagnostics.Finding {
 			continue
 		}
 		path := fmt.Sprintf("services[%d]", i)
-		result = append(result, OptionsFindings(path, raw)...)
+		result = append(result, OptionsFindings(root, path, raw)...)
 		name, err := Path(raw)
 		if err == nil && name != "" {
-			name = NamespaceKey(name)
+			name = NamespaceKey(root, name)
 			if seen[name] {
 				result = append(result, diagnostics.Finding{Kind: "service-cache", Path: path + ".cache_path", Code: "SSM_CACHE_SHARED_PATH_REJECTED", Severity: diagnostics.Error, Message: "Each enabled SSM cache has one service owner; sharing a cache path is not authorized.", MigrationOutcome: diagnostics.ManualRequired, OperatorActionRequired: true})
 			}

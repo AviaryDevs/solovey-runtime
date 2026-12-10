@@ -80,7 +80,14 @@ func TestObservableFactoryPublishesLogEntries(t *testing.T) {
 }
 
 func TestObservableFactoryRedactsProxyCredentialsBeforeEverySink(t *testing.T) {
-	factory, err := NewFactory(log.Options{})
+	var hostMessage string
+	ctx := WithSink(t.Context(), SinkFunc(func(level log.Level, tag, message string) {
+		if level != log.LevelError || tag != "proxy" {
+			t.Errorf("unexpected host log metadata: %v %q", level, tag)
+		}
+		hostMessage = message
+	}))
+	factory, err := NewFactory(log.Options{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +102,9 @@ func TestObservableFactoryRedactsProxyCredentialsBeforeEverySink(t *testing.T) {
 		"Proxy-Authorization: Basic dXNlcjpzdXBlci1zZWNyZXQ= password=super-secret")
 	select {
 	case entry := <-subscription:
+		if hostMessage == "" || hostMessage != entry.Message {
+			t.Fatal("host and observable sinks did not receive the same redacted event")
+		}
 		for _, secret := range []string{"dXNlcjpzdXBlci1zZWNyZXQ=", "super-secret"} {
 			if strings.Contains(entry.Message, secret) {
 				t.Fatalf("observable core log leaked %q: %s", secret, entry.Message)

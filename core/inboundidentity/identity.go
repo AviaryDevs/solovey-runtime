@@ -8,15 +8,24 @@ import (
 	"fmt"
 	"sync"
 
-	entitytypes "github.com/AviaryDevs/solovey-backend/entityidentity"
-	"github.com/AviaryDevs/solovey-ui/core/registry"
-	"github.com/AviaryDevs/solovey-ui/util/common"
+	"github.com/AviaryDevs/solovey-runtime/core/registry"
+	security "github.com/AviaryDevs/solovey-runtime/internal/security"
 	"github.com/sagernet/sing-box/adapter"
 )
 
-// Binding retains the runtime source API while the Panel association value has
-// one canonical owner. Admission epochs and credential verification stay here.
-type Binding = entitytypes.InboundBinding
+// VPNUserID is the typed projection of an already-proven local principal. It
+// is deliberately a Runtime value, not a Backend storage dependency.
+type VPNUserID uint
+
+// Binding carries the narrow association supplied by the configuration owner.
+// It contains no credential or admission authority.
+type Binding struct {
+	Inbound   string
+	Principal string
+	ClientID  uint
+}
+
+func (b Binding) VPNUserID() VPNUserID { return VPNUserID(b.ClientID) }
 
 type principal struct {
 	binding Binding
@@ -44,7 +53,7 @@ type Owner struct {
 func NewOwner() *Owner { return &Owner{inbounds: map[string]*Epoch{}} }
 
 func (o *Owner) Prepare(router adapter.Router, tag string, bindings []Binding) (adapter.Router, *Epoch, error) {
-	id, err := common.RandomUUID()
+	id, err := security.RandomUUID()
 	if err != nil {
 		return nil, nil, errors.New("inbound identity generation failed")
 	}
@@ -259,7 +268,7 @@ func Admission(ctx context.Context, accept func()) bool {
 // AccountingUserID is read within Admission's accepted callback. The immutable
 // stamp comes only from the authenticated inbound owner; a name alone never
 // establishes an accounting identity. Admission owns the epoch lifetime lock.
-func AccountingUserID(ctx context.Context, metadata adapter.InboundContext) entitytypes.VPNUserID {
+func AccountingUserID(ctx context.Context, metadata adapter.InboundContext) VPNUserID {
 	proof, _ := ctx.Value(stampKey{}).(*stamp)
 	if proof == nil || proof.principal == nil || ctx.Err() != nil || metadata.Inbound != proof.epoch.tag || metadata.User != proof.principal.binding.Principal {
 		return 0

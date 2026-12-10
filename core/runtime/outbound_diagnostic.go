@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/AviaryDevs/solovey-backend/security/ssrf"
 	"github.com/miekg/dns"
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
@@ -252,7 +251,7 @@ func (d OutboundDiagnostic) DialUDP(ctx context.Context, dst netip.AddrPort, per
 }
 
 func (d OutboundDiagnostic) permits(dst netip.AddrPort, permit func(netip.Addr) bool) bool {
-	return d.core != nil && dst.Addr().Zone() == "" && !ssrf.IsBlockedAddr(dst.Addr()) &&
+	return d.core != nil && dst.Addr().Zone() == "" && !diagnosticTargetBlocked(dst.Addr()) &&
 		permit != nil && permit(dst.Addr().Unmap())
 }
 

@@ -1,8 +1,13 @@
 package runtime
 
-import "testing"
+import (
+	"testing"
 
-// TestStartReturnsErrorOnMalformedConfig pins the M7 fix: Core.Start must
+	"github.com/AviaryDevs/solovey-runtime/core/logging"
+	"github.com/sagernet/sing-box/log"
+)
+
+// TestStartReturnsErrorOnMalformedConfig ensures Core.Start will
 // surface a config-unmarshal failure instead of swallowing it. Before the fix,
 // Start only logged the error and fell through to NewBox+Start on an empty
 // option set (which succeeds because nothing listens), returning nil — so the
@@ -19,5 +24,21 @@ func TestStartReturnsErrorOnMalformedConfig(t *testing.T) {
 	}
 	if c.instance != nil {
 		t.Fatal("core must not retain a box instance after a failed config parse")
+	}
+}
+
+func TestStartDecodeFailureNotifiesHostWithoutConfigContents(t *testing.T) {
+	var got []string
+	c := NewCoreWithOptions(CoreOptions{LogSink: logging.SinkFunc(func(level log.Level, tag, message string) {
+		if level != log.LevelError || tag != "runtime" {
+			t.Errorf("unexpected decode event level=%v tag=%q", level, tag)
+		}
+		got = append(got, message)
+	})})
+	if err := c.Start([]byte(`{"outbounds":[{"type":"unknown-fixture-type","tag":"private-fixture"}]}`)); err == nil {
+		t.Fatal("invalid provider options started")
+	}
+	if len(got) != 1 || got[0] != "Unable to decode core configuration" || c.IsRunning() {
+		t.Fatalf("unexpected decode observations: %v", got)
 	}
 }

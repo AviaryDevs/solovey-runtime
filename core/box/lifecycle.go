@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/AviaryDevs/solovey-ui/util/common"
 	"github.com/sagernet/sing-box/adapter"
 	boxCertificate "github.com/sagernet/sing-box/adapter/certificate"
 	"github.com/sagernet/sing-box/adapter/endpoint"
@@ -53,7 +52,7 @@ func (s *Box) startManagers(stage adapter.StartStage, owners ...adapter.Lifecycl
 
 func (s *Box) preStart() error {
 	if err := s.logFactory.Start(); err != nil {
-		return common.NewError(err, "start logger")
+		return fmt.Errorf("start logger: %w", err)
 	}
 	if err := s.native.startServices(s, adapter.StartStateInitialize); err != nil {
 		return err
@@ -123,7 +122,7 @@ func (s *Box) close() error {
 			}
 		}()
 		if err := s.native.close(owner); err != nil {
-			result = errors.Join(result, common.NewError(err, "close "+name))
+			result = errors.Join(result, fmt.Errorf("close %s: %w", name, err))
 		}
 	}
 	if s.connTracker != nil {

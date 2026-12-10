@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AviaryDevs/solovey-ui/internal/entities/credentials"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -68,11 +67,11 @@ func newSudokuFixture(t *testing.T, mode, aead string) (*quicFixture, string) {
 	}
 	port := probe.Addr().(*net.TCPAddr).Port
 	_ = probe.Close()
-	master, err := credentials.GenerateSudokuMaster()
+	master, err := GenerateSudokuMaster()
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _ := credentials.SudokuPublicKey(master)
+	public, _ := SudokuPublicKey(master)
 	maskMode := mode
 	if maskMode == "raw" {
 		maskMode = "legacy"
@@ -135,8 +134,8 @@ func TestSudokuNativeProviderTrafficRestartAndSharedIdentity(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			f, master := newSudokuFixture(t, tc.mode, tc.aead)
-			first, _ := credentials.SplitSudokuMaster(master)
-			second, _ := credentials.SplitSudokuMaster(master)
+			first, _ := SplitSudokuMaster(master)
+			second, _ := SplitSudokuMaster(master)
 			if first == second {
 				t.Fatal("independent delivery splits unexpectedly coincide")
 			}
@@ -179,15 +178,15 @@ func TestSudokuNativeProviderTrafficRestartAndSharedIdentity(t *testing.T) {
 
 func TestSudokuMasterRotationRevokesEveryOldSplit(t *testing.T) {
 	f, master := newSudokuFixture(t, "raw", "chacha20-poly1305")
-	first, _ := credentials.SplitSudokuMaster(master)
-	second, _ := credentials.SplitSudokuMaster(master)
+	first, _ := SplitSudokuMaster(master)
+	second, _ := SplitSudokuMaster(master)
 	oldFlows := []net.Conn{
 		nativeStream(t, sudokuPeer(t, f, first, "raw", "off"), f),
 		nativeStream(t, sudokuPeer(t, f, second, "raw", "off"), f),
 	}
 	retireSudokuInbound(t, f)
-	rotated, _ := credentials.GenerateSudokuMaster()
-	f.inbound["key"], _ = credentials.SudokuPublicKey(rotated)
+	rotated, _ := GenerateSudokuMaster()
+	f.inbound["key"], _ = SudokuPublicKey(rotated)
 	raw, _ := json.Marshal(f.inbound)
 	if err := f.core.AddInboundWithBindings(raw, nil); err != nil {
 		t.Fatal("Sudoku public identity replacement failed", err)
@@ -209,7 +208,7 @@ func TestSudokuMasterRotationRevokesEveryOldSplit(t *testing.T) {
 			}
 		}
 	}
-	current, _ := credentials.SplitSudokuMaster(rotated)
+	current, _ := SplitSudokuMaster(rotated)
 	_ = nativeStream(t, sudokuPeer(t, f, current, "raw", "off"), f)
 	assertSudokuUnassociated(t, f)
 }

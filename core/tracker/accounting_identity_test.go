@@ -5,8 +5,7 @@ import (
 	"net"
 	"testing"
 
-	entitytypes "github.com/AviaryDevs/solovey-backend/entityidentity"
-	"github.com/AviaryDevs/solovey-ui/core/inboundidentity"
+	"github.com/AviaryDevs/solovey-runtime/core/inboundidentity"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
@@ -72,7 +71,7 @@ func TestAccountingUsesAcceptedPrincipalAcrossNamesAndInboundReplacement(t *test
 			if err := first.RouteConnection(t.Context(), newBlockingTestConn(), metadata); err == nil {
 				t.Fatal("retired inbound admitted a reused name")
 			}
-			actual := map[entitytypes.VPNUserID]int64{}
+			actual := map[inboundidentity.VPNUserID]int64{}
 			for _, sample := range stats.GetStats() {
 				if sample.Resource == "user" {
 					actual[sample.VPNUserID] += sample.Traffic
@@ -94,7 +93,7 @@ func TestAccountingRestoreKeepsIdentityAndConcurrentAcceptedBytes(t *testing.T) 
 	// a failed persistence retry, without name resolution at restore time.
 	stats.RestoreStats([]Stat{{Resource: "user", Tag: "old-name", VPNUserID: 7, Direction: true, Traffic: 3}, {Resource: "user", Tag: "old-name", VPNUserID: 42, Direction: true, Traffic: 5}})
 	stats.RestoreStats(drained)
-	actual := map[entitytypes.VPNUserID]int64{}
+	actual := map[inboundidentity.VPNUserID]int64{}
 	for _, sample := range stats.GetStats() {
 		actual[sample.VPNUserID] += sample.Traffic
 	}

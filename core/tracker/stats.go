@@ -7,8 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	entitytypes "github.com/AviaryDevs/solovey-backend/entityidentity"
-	"github.com/AviaryDevs/solovey-ui/core/inboundidentity"
+	"github.com/AviaryDevs/solovey-runtime/core/inboundidentity"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/buf"
@@ -25,7 +24,7 @@ type Counter struct {
 // A display name is an observation label, not a durable accounting key.
 type userCounterKey struct {
 	name string
-	id   entitytypes.VPNUserID
+	id   inboundidentity.VPNUserID
 }
 
 type StatsTracker struct {
@@ -68,7 +67,7 @@ func resetCounters[K comparable](counters map[K]Counter) {
 	}
 }
 
-func (c *StatsTracker) getTrackedReadCounters(inbound string, outbound string, user string, userID entitytypes.VPNUserID) ([]*atomic.Int64, []*atomic.Int64, *trackerWaitGroup) {
+func (c *StatsTracker) getTrackedReadCounters(inbound string, outbound string, user string, userID inboundidentity.VPNUserID) ([]*atomic.Int64, []*atomic.Int64, *trackerWaitGroup) {
 	c.access.Lock()
 	defer c.access.Unlock()
 	readCounter, writeCounter := c.getReadCountersLocked(inbound, outbound, user, userID)
@@ -76,7 +75,7 @@ func (c *StatsTracker) getTrackedReadCounters(inbound string, outbound string, u
 	return readCounter, writeCounter, c.inflight
 }
 
-func (c *StatsTracker) getReadCountersLocked(inbound string, outbound string, user string, userID entitytypes.VPNUserID) ([]*atomic.Int64, []*atomic.Int64) {
+func (c *StatsTracker) getReadCountersLocked(inbound string, outbound string, user string, userID inboundidentity.VPNUserID) ([]*atomic.Int64, []*atomic.Int64) {
 	var readCounter []*atomic.Int64
 	var writeCounter []*atomic.Int64
 
@@ -247,7 +246,7 @@ func sourceIPFromMetadata(metadata adapter.InboundContext) string {
 type Stat struct {
 	// VPNUserID is captured at authenticated admission, never resolved by name
 	// at flush time. Zero denotes an observation without durable attribution.
-	VPNUserID entitytypes.VPNUserID
+	VPNUserID inboundidentity.VPNUserID
 	DateTime  int64
 	Resource  string
 	Tag       string

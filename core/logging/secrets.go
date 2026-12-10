@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/AviaryDevs/solovey-ui/util/redact"
+	"github.com/AviaryDevs/solovey-host/redact"
 )
 
 type secretContextKey struct{}

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	coretracker "github.com/AviaryDevs/solovey-ui/core/tracker"
+	coretracker "github.com/AviaryDevs/solovey-runtime/core/tracker"
 )
 
 func TestCoreManagersAreUnavailableWhenStopped(t *testing.T) {

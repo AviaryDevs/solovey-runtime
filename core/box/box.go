@@ -3,14 +3,14 @@ package box
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
 
-	"github.com/AviaryDevs/solovey-ui/core/inboundidentity"
-	corelogging "github.com/AviaryDevs/solovey-ui/core/logging"
-	"github.com/AviaryDevs/solovey-ui/core/tracker"
-	"github.com/AviaryDevs/solovey-ui/util/common"
+	"github.com/AviaryDevs/solovey-runtime/core/inboundidentity"
+	corelogging "github.com/AviaryDevs/solovey-runtime/core/logging"
+	"github.com/AviaryDevs/solovey-runtime/core/tracker"
 
 	"github.com/sagernet/sing-box/adapter"
 	boxCertificate "github.com/sagernet/sing-box/adapter/certificate"
@@ -89,27 +89,27 @@ func NewBox(options Options) (_ *Box, err error) {
 	certificateRegistry := service.FromContext[adapter.CertificateProviderRegistry](ctx)
 
 	if endpointRegistry == nil {
-		return nil, common.NewError("missing endpoint registry in context")
+		return nil, errors.New("missing endpoint registry in context")
 	}
 	if inboundRegistry == nil {
-		return nil, common.NewError("missing inbound registry in context")
+		return nil, errors.New("missing inbound registry in context")
 	}
 	if outboundRegistry == nil {
-		return nil, common.NewError("missing outbound registry in context")
+		return nil, errors.New("missing outbound registry in context")
 	}
 	if dnsTransportRegistry == nil {
-		return nil, common.NewError("missing DNS transport registry in context")
+		return nil, errors.New("missing DNS transport registry in context")
 	}
 	if serviceRegistry == nil {
-		return nil, common.NewError("missing service registry in context")
+		return nil, errors.New("missing service registry in context")
 	}
 	if certificateRegistry == nil {
-		return nil, common.NewError("missing certificate provider registry in context")
+		return nil, errors.New("missing certificate provider registry in context")
 	}
 	// Namespace privileges and durable configuration are outside the current
 	// product contract. The required empty manager still participates in context.
 	if len(options.NetworkNamespaces) != 0 {
-		return nil, common.NewError("network namespaces are unavailable in this product")
+		return nil, errors.New("network namespaces are unavailable in this runtime")
 	}
 	if err = validateConfiguredTags(options.Options); err != nil {
 		return nil, err
@@ -136,7 +136,7 @@ func NewBox(options Options) (_ *Box, err error) {
 	platformInterface := service.FromContext[adapter.PlatformInterface](ctx)
 	if options.PreparedTUN != nil && platformInterface != nil {
 		cancel()
-		return nil, common.NewError("runtime TUN conflicts with an existing platform interface")
+		return nil, errors.New("runtime TUN conflicts with an existing platform interface")
 	}
 	var defaultLogWriter io.Writer
 	if platformInterface != nil {
@@ -151,7 +151,7 @@ func NewBox(options Options) (_ *Box, err error) {
 	})
 	if err != nil {
 		cancel()
-		return nil, common.NewError("create log factory", err)
+		return nil, fmt.Errorf("create log factory: %w", err)
 	}
 	s := &Box{ctx: ctx, cancel: cancel, createdAt: createdAt, logFactory: logFactory,
 		logger: logFactory.Logger(), done: make(chan struct{}),
@@ -179,7 +179,7 @@ func NewBox(options Options) (_ *Box, err error) {
 	}
 	namespaceManager, err := netns.NewManager(logFactory.NewLogger("netns"), nil, nil)
 	if err != nil {
-		return nil, common.NewError("initialize namespace manager", err)
+		return nil, fmt.Errorf("initialize namespace manager: %w", err)
 	}
 	service.MustRegister[adapter.NetworkNamespaceManager](ctx, namespaceManager)
 	s.internalService = append(s.internalService, namespaceManager)
@@ -207,7 +207,7 @@ func NewBox(options Options) (_ *Box, err error) {
 
 	dnsRouter, err := dns.NewRouter(ctx, logFactory, dnsOptions)
 	if err != nil {
-		return nil, common.NewError("initialize DNS router", err)
+		return nil, fmt.Errorf("initialize DNS router: %w", err)
 	}
 	s.dnsRouter = dnsRouter
 	service.MustRegister[adapter.DNSRouter](ctx, dnsRouter)
@@ -218,7 +218,7 @@ func NewBox(options Options) (_ *Box, err error) {
 
 	networkManager, err := route.NewNetworkManager(ctx, logFactory.NewLogger("network"), routeOptions, dnsOptions)
 	if err != nil {
-		return nil, common.NewError("initialize network manager", err)
+		return nil, fmt.Errorf("initialize network manager: %w", err)
 	}
 	service.MustRegister[adapter.NetworkManager](ctx, networkManager)
 	s.network = networkManager
@@ -229,7 +229,7 @@ func NewBox(options Options) (_ *Box, err error) {
 	service.MustRegister[adapter.Router](ctx, router)
 	err = router.Initialize(routeOptions.Rules, routeOptions.RuleSet)
 	if err != nil {
-		return nil, common.NewError("initialize router", err)
+		return nil, fmt.Errorf("initialize router: %w", err)
 	}
 	s.traffic = trafficcontrol.NewManager(outboundManager)
 	service.MustRegisterPtr(ctx, s.traffic)
@@ -256,12 +256,12 @@ func NewBox(options Options) (_ *Box, err error) {
 			transportOptions.Options,
 		)
 		if err != nil {
-			return nil, common.NewError("initialize DNS server[", i, "]", err)
+			return nil, fmt.Errorf("initialize DNS server[%d]: %w", i, err)
 		}
 	}
 	err = dnsRouter.Initialize(dnsOptions.Rules)
 	if err != nil {
-		return nil, common.NewError("initialize dns router", err)
+		return nil, fmt.Errorf("initialize dns router: %w", err)
 	}
 	for i, endpointOptions := range options.Endpoints {
 		tag := indexedOptionTag(i, endpointOptions.Tag)
@@ -275,7 +275,7 @@ func NewBox(options Options) (_ *Box, err error) {
 			endpointOptions.Options,
 		)
 		if err != nil {
-			return nil, common.NewError("initialize endpoint["+F.ToString(i)+"] "+tag, err)
+			return nil, fmt.Errorf("initialize endpoint[%d] %s: %w", i, tag, err)
 		}
 	}
 	for i, inboundOptions := range options.Inbounds {
@@ -290,7 +290,7 @@ func NewBox(options Options) (_ *Box, err error) {
 				tag, inboundOptions.Type, inboundOptions.Options)
 		})
 		if err != nil {
-			return nil, common.NewError("initialize inbound[", i, "] ", tag, err)
+			return nil, fmt.Errorf("initialize inbound[%d] %s: %w", i, tag, err)
 		}
 		s.inboundIdentity.Publish(tag, epoch)
 	}
@@ -309,7 +309,7 @@ func NewBox(options Options) (_ *Box, err error) {
 				tag, outboundOptions.Type, outboundOptions.Options)
 		})
 		if err != nil {
-			return nil, common.NewError("initialize outbound["+F.ToString(i)+"] "+tag, err)
+			return nil, fmt.Errorf("initialize outbound[%d] %s: %w", i, tag, err)
 		}
 	}
 	for i, serviceOptions := range options.Services {
@@ -322,14 +322,14 @@ func NewBox(options Options) (_ *Box, err error) {
 			serviceOptions.Options,
 		)
 		if err != nil {
-			return nil, common.NewError("initialize service["+F.ToString(i)+"]"+tag, err)
+			return nil, fmt.Errorf("initialize service[%d] %s: %w", i, tag, err)
 		}
 	}
 	for i, providerOptions := range options.CertificateProviders {
 		tag := indexedOptionTag(i, providerOptions.Tag)
 		err = certificateManager.Create(ctx, logFactory.NewLogger(F.ToString("certificate-provider/", providerOptions.Type, "[", tag, "]")), tag, providerOptions.Type, providerOptions.Options)
 		if err != nil {
-			return nil, common.NewError("initialize certificate provider[", i, "]", err)
+			return nil, fmt.Errorf("initialize certificate provider[%d]: %w", i, err)
 		}
 	}
 	outboundManager.Initialize(func() (adapter.Outbound, error) {
@@ -355,7 +355,7 @@ func NewBox(options Options) (_ *Box, err error) {
 	if platformInterface != nil {
 		err = platformInterface.Initialize(networkManager)
 		if err != nil {
-			return nil, common.NewError("initialize platform interface", err)
+			return nil, fmt.Errorf("initialize platform interface: %w", err)
 		}
 	}
 	statsTracker := tracker.NewStatsTracker(options.IPObserver)
@@ -372,14 +372,14 @@ func NewBox(options Options) (_ *Box, err error) {
 		clashAPIOptions := sbCommon.PtrValueOrDefault(experimentalOptions.ClashAPI)
 		clashServer, err := experimental.NewClashServer(ctx, logFactory.(log.ObservableFactory), clashAPIOptions)
 		if err != nil {
-			return nil, common.NewError(err, "create clash-server")
+			return nil, fmt.Errorf("create clash-server: %w", err)
 		}
 		s.internalService = append(s.internalService, clashServer)
 	}
 	if needV2RayAPI {
 		v2rayServer, err := experimental.NewV2RayServer(logFactory.NewLogger("v2ray-api"), sbCommon.PtrValueOrDefault(experimentalOptions.V2RayAPI))
 		if err != nil {
-			return nil, common.NewError(err, "create v2ray-server")
+			return nil, fmt.Errorf("create v2ray-server: %w", err)
 		}
 		if v2rayServer.StatsService() != nil {
 			router.AppendTracker(v2rayServer.StatsService())
@@ -395,7 +395,7 @@ func NewBox(options Options) (_ *Box, err error) {
 		}
 		ntpDialer, err := dialer.New(ctx, ntpOptions.DialerOptions, ntpOptions.ServerIsDomain())
 		if err != nil {
-			return nil, common.NewError(err, "create NTP service")
+			return nil, fmt.Errorf("create NTP service: %w", err)
 		}
 		ntpService := ntp.NewService(ntp.Options{
 			Context:       ctx,

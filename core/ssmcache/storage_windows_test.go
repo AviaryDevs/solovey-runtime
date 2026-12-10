@@ -72,7 +72,7 @@ func TestCacheRejectsPublicWindowsACLWithoutChangingPreimage(t *testing.T) {
 	if err := s.Write(context.Background(), []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
-	name := filepath.Join(Root(), "state.json")
+	name := filepath.Join(s.root, "state.json")
 	// This deliberately broad ACL is applied only to a newly created test file.
 	descriptor, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;WD)")
 	if err != nil {
@@ -89,7 +89,7 @@ func TestCacheRejectsPublicWindowsACLWithoutChangingPreimage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = New(name); err == nil {
+	if _, err = New(s.root, name); err == nil {
 		t.Fatal("public file ACL accepted")
 	}
 	if _, err = s.Read(context.Background()); err == nil {
@@ -106,11 +106,11 @@ func TestCacheRejectsPublicWindowsACLWithoutChangingPreimage(t *testing.T) {
 	if string(data) != "{}" {
 		t.Fatal("preimage changed")
 	}
-	if NamespaceKey(name) != NamespaceKey(strings.ToUpper(name)) {
+	if NamespaceKey(s.root, name) != NamespaceKey(s.root, strings.ToUpper(name)) {
 		t.Fatal("case-insensitive owners may collide")
 	}
-	seed := filepath.Join(Root(), "restored", "fixture", "generation", "state.seed")
-	if NamespaceKey(seed) != NamespaceKey(strings.ToUpper(seed)) {
+	seed := filepath.Join(s.root, "restored", "fixture", "generation", "state.seed")
+	if NamespaceKey(s.root, seed) != NamespaceKey(s.root, strings.ToUpper(seed)) {
 		t.Fatal("case-insensitive restore seed ownership differs")
 	}
 }

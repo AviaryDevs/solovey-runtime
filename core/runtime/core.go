@@ -5,10 +5,11 @@ import (
 	"sync"
 	"sync/atomic"
 
-	corebox "github.com/AviaryDevs/solovey-ui/core/box"
-	coreprovider "github.com/AviaryDevs/solovey-ui/core/provider"
-	"github.com/AviaryDevs/solovey-ui/core/registry"
-	"github.com/AviaryDevs/solovey-ui/core/tracker"
+	corebox "github.com/AviaryDevs/solovey-runtime/core/box"
+	corelogging "github.com/AviaryDevs/solovey-runtime/core/logging"
+	coreprovider "github.com/AviaryDevs/solovey-runtime/core/provider"
+	"github.com/AviaryDevs/solovey-runtime/core/registry"
+	"github.com/AviaryDevs/solovey-runtime/core/tracker"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
@@ -47,11 +48,36 @@ type Core struct {
 	snapshotReaders   atomic.Int32
 	probeSlots        chan struct{}
 	selectionProvider func() coreprovider.Identity
+	logSink           corelogging.Sink
+	providerCatalog   *coreprovider.Catalog
 }
 
 func NewCore(observers ...tracker.IPObserver) *Core {
+	options := CoreOptions{}
+	if len(observers) > 0 {
+		options.IPObserver = observers[0]
+	}
+	return NewCoreWithOptions(options)
+}
+
+// CoreOptions contains only host-supplied integrations. Runtime owns the
+// lifecycle and never reaches into a consumer's logger or storage.
+type CoreOptions struct {
+	IPObserver      tracker.IPObserver
+	LogSink         corelogging.Sink
+	SSMCacheRoot    string
+	ProviderCatalog *coreprovider.Catalog
+}
+
+func NewCoreWithOptions(options CoreOptions) *Core {
 	ctx := context.Background()
+	if options.SSMCacheRoot != "" {
+		ctx = registry.WithSSMCacheRoot(ctx, options.SSMCacheRoot)
+	}
 	ctx = registry.Context(ctx)
+	if options.LogSink != nil {
+		ctx = corelogging.WithSink(ctx, options.LogSink)
+	}
 	core := &Core{
 		ctx:               ctx,
 		isRunning:         false,
@@ -59,10 +85,10 @@ func NewCore(observers ...tracker.IPObserver) *Core {
 		lifecycleState:    "stopped",
 		probeSlots:        make(chan struct{}, 4),
 		effectiveInbounds: make(map[string]InboundRuntimeRecord),
+		logSink:           options.LogSink,
+		providerCatalog:   options.ProviderCatalog,
 	}
-	if len(observers) > 0 {
-		core.ipObserver = observers[0]
-	}
+	core.ipObserver = options.IPObserver
 	core.ctx = service.ContextWith(core.ctx, core)
 	return core
 }

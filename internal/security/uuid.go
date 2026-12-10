@@ -1,5 +1,4 @@
-// Package uuid owns cryptographically random UUID identifiers.
-package uuid
+package security
 
 import canonical "github.com/gofrs/uuid/v5"
 

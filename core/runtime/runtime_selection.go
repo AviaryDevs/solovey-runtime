@@ -6,7 +6,7 @@ import (
 
 	hostcore "github.com/AviaryDevs/solovey-host/coreruntime"
 	"github.com/AviaryDevs/solovey-host/hostref"
-	coreprovider "github.com/AviaryDevs/solovey-ui/core/provider"
+	coreprovider "github.com/AviaryDevs/solovey-runtime/core/provider"
 	"github.com/sagernet/sing-box/daemon"
 )
 
@@ -34,7 +34,7 @@ func (c *Core) SelectRuntimeGroupWithEvidence(ctx context.Context, generation, g
 		return hostcore.SelectionResult{}, ErrStaleGeneration
 	}
 	identity := c.selectionIdentity()
-	if !coreprovider.SourceIdentityVerified(identity) {
+	if !c.providerCatalog.SourceIdentityVerified(identity) {
 		return hostcore.SelectionResult{}, ErrRuntimeAPIUnavailable
 	}
 	host := hostref.Local()
@@ -58,7 +58,7 @@ func (c *Core) selectionIdentity() coreprovider.Identity {
 	if c.selectionProvider != nil {
 		return c.selectionProvider()
 	}
-	return coreprovider.Current()
+	return c.providerCatalog.Current()
 }
 
 type selectionExecutor struct{ core *Core }
@@ -73,7 +73,7 @@ func (e selectionExecutor) WithSelectionLease(ctx context.Context, intent hostco
 	}
 	return e.core.withPrivateAPI(ctx, intent.ExpectedRevision, func(ctx context.Context, api *privateAPI) error {
 		identity := e.core.selectionIdentity()
-		if !coreprovider.SourceIdentityVerified(identity) {
+		if !e.core.providerCatalog.SourceIdentityVerified(identity) {
 			return ErrRuntimeAPIUnavailable
 		}
 		admission := hostcore.SelectionAdmission{Host: hostref.Local(), Resource: intent.Resource,

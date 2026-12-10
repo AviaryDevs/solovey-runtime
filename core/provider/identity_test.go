@@ -1,6 +1,7 @@
 package provider
 
 import (
+	_ "embed"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,19 @@ import (
 	"strings"
 	"testing"
 )
+
+//go:embed testdata/pins.json
+var fixturePins []byte
+
+var catalog = func() *Catalog {
+	value, err := NewCatalog(fixturePins)
+	if err != nil {
+		panic(err)
+	}
+	return value
+}()
+
+var pins = catalog.pins
 
 func buildFor(source Source) *debug.BuildInfo {
 	return &debug.BuildInfo{Deps: []*debug.Module{{Path: EngineModule, Version: "v" + source.RuntimeSemanticVersion, Replace: &debug.Module{
@@ -17,12 +31,12 @@ func buildFor(source Source) *debug.BuildInfo {
 
 func TestRequiredProviderNameIgnoresOptionalComponentTags(t *testing.T) {
 	for _, tags := range []string{"shtorm_extended", "shtorm_extended,with_openconnect,with_gvisor", "shtorm_extended,with_openvpn,with_gvisor"} {
-		if RequiredProviderName(tags) != "Shtorm Extended" {
+		if catalog.RequiredProviderName(tags) != "Shtorm Extended" {
 			t.Fatal("optional flavor tags erased the provider requirement")
 		}
 	}
 	for _, tags := range []string{"", "with_gvisor", "with_openvpn", "not_shtorm_extended"} {
-		if RequiredProviderName(tags) != "" {
+		if catalog.RequiredProviderName(tags) != "" {
 			t.Fatal("component tags acquired provider identity")
 		}
 	}
@@ -32,12 +46,12 @@ func TestMatchesProductBuildPin(t *testing.T) {
 	for _, source := range pins.Sources {
 		t.Run(source.Module, func(t *testing.T) {
 			want := source.Module == "github.com/AviaryDevs/sing-box" || source.Module == "github.com/AviaryDevs/sing-box-extended"
-			if got := MatchesProductBuildPin(Resolve(buildFor(source))); got != want {
+			if got := catalog.MatchesBuildPin(catalog.Resolve(buildFor(source))); got != want {
 				t.Fatalf("Product build pin match = %t, want %t", got, want)
 			}
 		})
 	}
-	if MatchesProductBuildPin(Resolve(nil)) {
+	if catalog.MatchesBuildPin(catalog.Resolve(nil)) {
 		t.Fatal("unknown source matched a Product build pin")
 	}
 }
@@ -45,7 +59,7 @@ func TestMatchesProductBuildPin(t *testing.T) {
 func TestIdentityUsesActualReplacementAndSeparatesArtifactTrust(t *testing.T) {
 	for _, source := range pins.Sources {
 		t.Run(source.ID, func(t *testing.T) {
-			value := Resolve(buildFor(source))
+			value := catalog.Resolve(buildFor(source))
 			if value.State != Verified || value.Source != source || value.Revision == "" {
 				t.Fatalf("source identity not resolved: %+v", value)
 			}
@@ -61,7 +75,7 @@ func TestIdentityUsesActualReplacementAndSeparatesArtifactTrust(t *testing.T) {
 
 func TestSourceIdentityVerificationRequiresCompleteOwnerProjection(t *testing.T) {
 	for _, source := range pins.Sources {
-		if !SourceIdentityVerified(Resolve(buildFor(source))) {
+		if !catalog.SourceIdentityVerified(catalog.Resolve(buildFor(source))) {
 			t.Fatal("owner projection rejected")
 		}
 	}
@@ -77,14 +91,14 @@ func TestSourceIdentityVerificationRequiresCompleteOwnerProjection(t *testing.T)
 		"projection": func(v *Identity) { v.ReasonCodes = []string{"changed"} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			identity := Resolve(buildFor(pins.Sources[0]))
+			identity := catalog.Resolve(buildFor(pins.Sources[0]))
 			mutate(&identity)
-			if SourceIdentityVerified(identity) {
+			if catalog.SourceIdentityVerified(identity) {
 				t.Fatal("changed projection accepted")
 			}
 		})
 	}
-	if SourceIdentityVerified(Resolve(nil)) || SourceIdentityVerified(Identity{}) {
+	if catalog.SourceIdentityVerified(catalog.Resolve(nil)) || catalog.SourceIdentityVerified(Identity{}) {
 		t.Fatal("unknown projection accepted")
 	}
 }
@@ -112,7 +126,7 @@ func TestUnknownIdentityCannotMasqueradeAsOfficial(t *testing.T) {
 	cases["duplicate engine"] = duplicate
 	for name, input := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := Resolve(input)
+			got := catalog.Resolve(input)
 			if got.State != Unknown || got.ID != "" || got.SourceRevision != "" || len(got.ReasonCodes) == 0 {
 				t.Fatalf("unverified source asserted a provider: %+v", got)
 			}
@@ -121,7 +135,7 @@ func TestUnknownIdentityCannotMasqueradeAsOfficial(t *testing.T) {
 }
 
 func TestOfficialSourcePinMatchesRootLockAndPreservesDefault(t *testing.T) {
-	if DefaultID() != "sing-box" {
+	if catalog.DefaultID() != "sing-box" {
 		t.Fatal("Official default changed")
 	}
 	mod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
@@ -133,7 +147,7 @@ func TestOfficialSourcePinMatchesRootLockAndPreservesDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, source := range pins.Sources {
-		if source.ID != DefaultID() {
+		if source.ID != catalog.DefaultID() {
 			continue
 		}
 		if !strings.Contains(string(mod), EngineModule+" => "+source.Module+" "+source.ProviderVersion) ||
@@ -146,7 +160,7 @@ func TestOfficialSourcePinMatchesRootLockAndPreservesDefault(t *testing.T) {
 func TestUnverifiedBuildMetadataIsNeverEchoed(t *testing.T) {
 	input := buildFor(pins.Sources[0])
 	input.Deps[0].Replace.Path = "credential-sentinel-untrusted-build-metadata"
-	encoded, err := json.Marshal(Resolve(input))
+	encoded, err := json.Marshal(catalog.Resolve(input))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,11 +170,23 @@ func TestUnverifiedBuildMetadataIsNeverEchoed(t *testing.T) {
 }
 
 func TestCurrentIdentityDoesNotShareMutableReasons(t *testing.T) {
-	first := Current()
+	first := catalog.Current()
 	before := append([]string(nil), first.ReasonCodes...)
 	first.ReasonCodes[0] = "CALLER_MUTATION"
-	second := Current()
+	second := catalog.Current()
 	if strings.Join(second.ReasonCodes, ",") != strings.Join(before, ",") || second.Revision != first.Revision {
 		t.Fatal("caller mutated cached build identity")
+	}
+}
+
+func TestMissingCatalogCannotVerifyAnOtherwiseValidObservation(t *testing.T) {
+	var missing *Catalog
+	identity := catalog.Resolve(buildFor(pins.Sources[0]))
+	if missing.Current().State != Unknown || missing.SourceIdentityVerified(identity) || missing.MatchesBuildPin(identity) {
+		t.Fatal("missing composition catalog recognized a provider")
+	}
+	other, err := NewCatalog([]byte(`{"sources":[]}`))
+	if err != nil || other.SourceIdentityVerified(identity) {
+		t.Fatalf("catalogs shared source qualification: %v", err)
 	}
 }

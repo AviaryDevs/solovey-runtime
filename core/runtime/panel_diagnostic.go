@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/AviaryDevs/solovey-backend/security/ssrf"
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
 	corelog "github.com/sagernet/sing-box/log"
@@ -172,7 +171,7 @@ type PanelRouteObservation struct {
 
 func (d PanelDiagnostic) DialStream(ctx context.Context, host string, dst netip.AddrPort, permit func(netip.Addr) bool) (net.Conn, func() PanelRouteObservation, error) {
 	addr := dst.Addr().Unmap()
-	if dst.Addr().Zone() != "" || ssrf.IsBlockedAddr(addr) || (dst.Port() != 80 && dst.Port() != 443) {
+	if dst.Addr().Zone() != "" || diagnosticTargetBlocked(addr) || (dst.Port() != 80 && dst.Port() != 443) {
 		return nil, nil, ErrDiagnosticTarget
 	}
 	return d.dialStream(ctx, host, netip.AddrPortFrom(addr, dst.Port()), permit)

@@ -4,7 +4,6 @@ package provider
 
 import (
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"runtime/debug"
@@ -46,10 +45,7 @@ type Identity struct {
 	Revision       string   `json:"revision"`
 }
 
-//go:embed pins.json
-var pinsJSON []byte
-
-var pins = func() struct {
+type pinFile struct {
 	Schema          string   `json:"schema"`
 	DefaultProvider string   `json:"defaultProvider"`
 	Sources         []Source `json:"sources"`
@@ -59,33 +55,34 @@ var pins = func() struct {
 		BuildTags      []string `json:"buildTags"`
 		SourceRevision string   `json:"sourceRevision"`
 	} `json:"buildFlavors"`
-} {
-	var value struct {
-		Schema          string   `json:"schema"`
-		DefaultProvider string   `json:"defaultProvider"`
-		Sources         []Source `json:"sources"`
-		BuildFlavors    []struct {
-			ID             string   `json:"id"`
-			ProviderTag    string   `json:"providerTag"`
-			BuildTags      []string `json:"buildTags"`
-			SourceRevision string   `json:"sourceRevision"`
-		} `json:"buildFlavors"`
-	}
-	if err := json.Unmarshal(pinsJSON, &value); err != nil {
-		panic("invalid embedded provider source pins")
-	}
-	return value
-}()
+}
 
-func DefaultID() string { return pins.DefaultProvider }
+// Catalog matches build metadata to immutable source records supplied by the
+// composing application. It does not embed or approve any release policy.
+type Catalog struct {
+	pins    pinFile
+	current func() Identity
+}
 
-// MatchesProductBuildPin excludes recognized upstream sources that are not
-// the source pinned by a Product build flavor.
-func MatchesProductBuildPin(identity Identity) bool {
-	if !SourceIdentityVerified(identity) {
+// NewCatalog decodes the composing application's provider declarations. Only
+// trusted build inputs should be passed here, never runtime or request data.
+func NewCatalog(data []byte) (*Catalog, error) {
+	var c Catalog
+	if err := json.Unmarshal(data, &c.pins); err != nil {
+		return nil, err
+	}
+	c.current = sync.OnceValue(c.observe)
+	return &c, nil
+}
+
+func (c *Catalog) DefaultID() string { return c.pins.DefaultProvider }
+
+// MatchesBuildPin excludes recognized sources not pinned by a build flavor.
+func (c *Catalog) MatchesBuildPin(identity Identity) bool {
+	if !c.SourceIdentityVerified(identity) {
 		return false
 	}
-	for _, flavor := range pins.BuildFlavors {
+	for _, flavor := range c.pins.BuildFlavors {
 		if flavor.ID == identity.ID && flavor.SourceRevision == identity.SourceRevision {
 			return true
 		}
@@ -96,13 +93,13 @@ func MatchesProductBuildPin(identity Identity) bool {
 // RequiredProviderName projects the provider selector into capability
 // explanations. Optional component tags in a build flavor do not change the
 // provider a capability requires. This grants no install or runtime authority.
-func RequiredProviderName(buildTags string) string {
+func (c *Catalog) RequiredProviderName(buildTags string) string {
 	tags := "," + buildTags + ","
-	for _, flavor := range pins.BuildFlavors {
+	for _, flavor := range c.pins.BuildFlavors {
 		if flavor.ProviderTag == "" || !strings.Contains(tags, ","+flavor.ProviderTag+",") {
 			continue
 		}
-		for _, source := range pins.Sources {
+		for _, source := range c.pins.Sources {
 			if source.ID == flavor.ID {
 				return source.Name
 			}
@@ -111,23 +108,24 @@ func RequiredProviderName(buildTags string) string {
 	return ""
 }
 
-// Current never infers Official from a missing dependency, a version prefix,
-// a filename or a user setting. Build metadata must match a complete source pin.
-var current = sync.OnceValue(observe)
-
-func Current() Identity {
-	identity := current()
+// Current requires a complete source pin and never infers a provider from a
+// missing dependency, a version prefix, a filename or a user setting.
+func (c *Catalog) Current() Identity {
+	if c == nil || c.current == nil {
+		return unresolved("ENGINE_SOURCE_UNVERIFIED")
+	}
+	identity := c.current()
 	identity.ReasonCodes = append([]string(nil), identity.ReasonCodes...)
 	return identity
 }
 
 // SourceIdentityVerified checks a complete source projection from this owner.
 // It grants no artifact trust or installation authority.
-func SourceIdentityVerified(identity Identity) bool {
-	if identity.Schema != Schema || identity.State != Verified || identity.Revision == "" {
+func (c *Catalog) SourceIdentityVerified(identity Identity) bool {
+	if c == nil || identity.Schema != Schema || identity.State != Verified || identity.Revision == "" {
 		return false
 	}
-	for _, source := range pins.Sources {
+	for _, source := range c.pins.Sources {
 		if identity.Source == source {
 			revision := identity.Revision
 			identity.Revision = ""
@@ -137,20 +135,20 @@ func SourceIdentityVerified(identity Identity) bool {
 	return false
 }
 
-func observe() Identity {
+func (c *Catalog) observe() Identity {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return unresolved("BUILD_INFO_UNAVAILABLE")
 	}
-	return Resolve(info)
+	return c.Resolve(info)
 }
 
-func Resolve(info *debug.BuildInfo) Identity {
+func (c *Catalog) Resolve(info *debug.BuildInfo) Identity {
 	engine, reason := engineDependency(info)
 	if reason != "" {
 		return unresolved(reason)
 	}
-	for _, source := range pins.Sources {
+	for _, source := range c.pins.Sources {
 		if moduleSourceMatches(engine, source) {
 			return finish(Identity{Schema: Schema, State: Verified, Source: source,
 				ArtifactState: Unknown, ReasonCodes: []string{"ARTIFACT_DIGEST_NOT_OBSERVED"}})
@@ -172,8 +170,8 @@ func ModuleSourceMatches(info *debug.BuildInfo, source Source) bool {
 // It has no original engine-requirement fact. Callers reading build metadata
 // use Resolve; capability owners separately check their observed requirement.
 // This projection grants no artifact trust or capability qualification.
-func ResolveModule(module, version, sum string) Identity {
-	for _, source := range pins.Sources {
+func (c *Catalog) ResolveModule(module, version, sum string) Identity {
+	for _, source := range c.pins.Sources {
 		if module == source.Module && version == source.ProviderVersion && sum == source.ModuleSum {
 			return finish(Identity{Schema: Schema, State: Verified, Source: source,
 				ArtifactState: Unknown, ReasonCodes: []string{"ARTIFACT_DIGEST_NOT_OBSERVED"}})

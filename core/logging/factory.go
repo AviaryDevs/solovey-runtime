@@ -2,16 +2,15 @@ package logging
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sync"
 	"sync/atomic"
 
-	configlogging "github.com/AviaryDevs/solovey-ui/config/logging"
-	suiLog "github.com/AviaryDevs/solovey-ui/logger"
-
+	"github.com/AviaryDevs/solovey-host/redact"
 	"github.com/sagernet/sing-box/log"
-	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/observable"
 	"github.com/sagernet/sing/service/filemanager"
 )
@@ -25,7 +24,7 @@ func NewFactory(options log.Options) (log.Factory, error) {
 	if options.Context != nil && options.Context.Value(dryValidationKey{}) == true {
 		if logOptions.Level != "" {
 			if _, err := log.ParseLevel(logOptions.Level); err != nil {
-				return nil, common.Error("parse log level", err)
+				return nil, fmt.Errorf("parse log level: %w", err)
 			}
 		}
 		return log.NewNOPFactory(), nil
@@ -45,8 +44,13 @@ func NewFactory(options log.Options) (log.Factory, error) {
 	case "stdout":
 		logWriter = os.Stdout
 	default:
-		if !configlogging.IsSafeLogOutputPath(logOptions.Output) {
-			suiLog.CoreWarning("ignoring unsafe log.output path; writing to stderr instead: ", logOptions.Output)
+		if !IsSafeLogOutputPath(logOptions.Output) {
+			message := "ignoring unsafe log.output path; writing to stderr instead: " + redact.StringLimit(logOptions.Output, 256)
+			if sink := sinkFromContext(options.Context); sink != nil {
+				sink.Log(log.LevelWarn, "", message)
+			} else {
+				_, _ = fmt.Fprintln(os.Stderr, "WARNING", message)
+			}
 			logWriter = os.Stderr
 		} else {
 			logFilePath = logOptions.Output
@@ -72,7 +76,7 @@ func NewFactory(options log.Options) (log.Factory, error) {
 		logLevel, err := log.ParseLevel(logOptions.Level)
 		if err != nil {
 			_ = factory.Close()
-			return nil, common.Error("parse log level", err)
+			return nil, fmt.Errorf("parse log level: %w", err)
 		}
 		factory.SetLevel(logLevel)
 	} else {
@@ -93,6 +97,7 @@ type defaultFactory struct {
 	level          atomic.Int32
 	observer       *observable.Observer[log.Entry]
 	platformWriter log.PlatformWriter
+	sink           Sink
 	closed         bool
 	started        bool
 	closeOnce      sync.Once
@@ -116,6 +121,7 @@ func NewDefaultFactory(
 		writer:    writer,
 		filePath:  filePath,
 		observer:  observable.NewObserver(subscriber, 128),
+		sink:      sinkFromContext(ctx),
 	}
 	factory.SetLevel(log.LevelTrace)
 	if secrets, ok := ctx.Value(secretContextKey{}).([]string); ok {
@@ -154,7 +160,12 @@ func (f *defaultFactory) Close() error {
 		file := f.file
 		f.file = nil
 		f.access.Unlock()
-		f.closeErr = common.Close(common.PtrOrNil(file), f.observer)
+		var result error
+		if file != nil {
+			result = errors.Join(result, file.Close())
+		}
+		result = errors.Join(result, f.observer.Close())
+		f.closeErr = result
 	})
 	return f.closeErr
 }

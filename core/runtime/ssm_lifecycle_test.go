@@ -11,7 +11,6 @@ import (
 // A service owner's expected HTTP/listener closure must not force the config
 // save coordinator to recover by replacing the complete runtime generation.
 func TestSSMHotReplacementKeepsRuntimeGenerationAndPortReusable(t *testing.T) {
-	t.Setenv("SUI_DB_FOLDER", t.TempDir())
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

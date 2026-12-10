@@ -3,7 +3,7 @@ package registry
 import (
 	"context"
 
-	"github.com/AviaryDevs/solovey-ui/internal/entities/ssmcache"
+	"github.com/AviaryDevs/solovey-runtime/core/ssmcache"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/service"
 	"github.com/sagernet/sing-box/log"
@@ -36,10 +36,19 @@ func serviceDeclarations() []declaration[*service.Registry] {
 	}
 }
 
+type ssmCacheRootKey struct{}
+
+// WithSSMCacheRoot supplies deployment-owned storage without granting the
+// service an arbitrary path. A service with no cache does not need this input.
+func WithSSMCacheRoot(ctx context.Context, root string) context.Context {
+	return context.WithValue(ctx, ssmCacheRootKey{}, root)
+}
+
 func registerSSMService(registry *service.Registry) {
 	service.Register[option.SSMAPIServiceOptions](registry, "ssm-api", func(ctx context.Context, logger log.ContextLogger, tag string, options option.SSMAPIServiceOptions) (adapter.Service, error) {
 		if options.CachePath != "" {
-			store, err := ssmcache.New(options.CachePath)
+			root, _ := ctx.Value(ssmCacheRootKey{}).(string)
+			store, err := ssmcache.New(root, options.CachePath)
 			if err != nil {
 				return nil, err
 			}

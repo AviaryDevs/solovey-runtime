@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/AviaryDevs/solovey-ui/core/registry"
+	"github.com/AviaryDevs/solovey-runtime/core/registry"
 )
 
 var ErrStaleInboundEpoch = errors.New("stale inbound epoch")

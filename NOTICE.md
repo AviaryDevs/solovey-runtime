@@ -14,3 +14,12 @@ The route and DNS rule checker, diagnostics, rule budget, and the immutable
 legacy test inputs come from the original
 [`internal/singbox`](https://github.com/AviaryDevs/solovey-ui/tree/ef62c911cd870b3c4eba54a769f0ba659ddc568d/internal/singbox).
 Their path-filtered ancestry and original commit trailers are retained as well.
+
+Core, provider observation, the SSM cache and associated verification come
+from Solovey UI at the same baseline. The log output check and tests originate
+in its `config/logging` package. Security random primitives and the Sudoku
+test inputs include the filtered history of the corresponding public
+[Backend sources](https://github.com/AviaryDevs/solovey-backend/tree/2465073983a7496b1c7b5ee45aca83e656616574).
+The imported trees and their `Original-Commit` links are preserved as Git
+ancestry; Panel authorization, credentials delivery and release pins remain
+with their own composition and policy owners.

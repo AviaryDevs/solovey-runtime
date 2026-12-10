@@ -3,11 +3,9 @@ package runtime
 import (
 	"errors"
 
-	corebox "github.com/AviaryDevs/solovey-ui/core/box"
-	"github.com/AviaryDevs/solovey-ui/core/inboundidentity"
-	"github.com/AviaryDevs/solovey-ui/internal/zapretactivation"
-
-	logger "github.com/AviaryDevs/solovey-ui/logger"
+	"github.com/AviaryDevs/solovey-platform/network/routeevidence"
+	corebox "github.com/AviaryDevs/solovey-runtime/core/box"
+	"github.com/AviaryDevs/solovey-runtime/core/inboundidentity"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/option"
@@ -26,7 +24,7 @@ func (c *Core) AddInboundWithBindings(config []byte, bindings []inboundidentity.
 		if inboundConfig.Tag == privateAPITag {
 			return errors.New("reserved runtime tag")
 		}
-		if tun, ok := inboundConfig.Options.(*option.TunInboundOptions); ok && tun.InterfaceName == zapretactivation.TUNInterface {
+		if tun, ok := inboundConfig.Options.(*option.TunInboundOptions); ok && tun.InterfaceName == routeevidence.ZapretTUNName {
 			return errors.New("broker-managed TUN requires a full Core restart")
 		}
 		records, recorded := inboundRuntimeRecords(rt.ctx, inboundConfig, 0)
@@ -69,7 +67,7 @@ func (c *Core) RemoveInbound(tag string) error {
 		if record.ownerTag != "" {
 			return errors.New("inbound member must be reapplied through its owning group")
 		}
-		logger.Info("remove inbound: ", tag)
+		rt.factory.NewLogger("runtime").Info("remove inbound: ", tag)
 		rt.inboundIdentity.Revoke(tag)
 		if err := rt.inboundManager.Remove(tag); err != nil {
 			return err
@@ -115,7 +113,7 @@ func (c *Core) AddOutbound(config []byte) error {
 
 func (c *Core) RemoveOutbound(tag string) error {
 	return c.withMutation(func(rt coreRuntime) error {
-		logger.Info("remove outbound: ", tag)
+		rt.factory.NewLogger("runtime").Info("remove outbound: ", tag)
 		c.probeHealth.remove(tag)
 		if err := rt.outboundManager.Remove(tag); err != nil {
 			return err
@@ -154,7 +152,7 @@ func (c *Core) AddEndpoint(config []byte) error {
 
 func (c *Core) RemoveEndpoint(tag string) error {
 	return c.withMutation(func(rt coreRuntime) error {
-		logger.Info("remove endpoint: ", tag)
+		rt.factory.NewLogger("runtime").Info("remove endpoint: ", tag)
 		c.probeHealth.remove(tag)
 		if err := rt.endpointManager.Remove(tag); err != nil {
 			return err
@@ -190,7 +188,7 @@ func (c *Core) RemoveService(tag string) error {
 		return errors.New("private runtime API is lifecycle-owned")
 	}
 	return c.withMutation(func(rt coreRuntime) error {
-		logger.Info("remove service: ", tag)
+		rt.factory.NewLogger("runtime").Info("remove service: ", tag)
 		return rt.serviceManager.Remove(tag)
 	})
 }

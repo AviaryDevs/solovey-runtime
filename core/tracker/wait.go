@@ -1,10 +1,9 @@
 package tracker
 
 import (
+	stdlog "log"
 	stdatomic "sync/atomic"
 	"time"
-
-	logger "github.com/AviaryDevs/solovey-ui/logger"
 )
 
 const trackerResetWaitTimeout = 5 * time.Second
@@ -36,7 +35,7 @@ func waitForTrackerIdle(name string, group *trackerWaitGroup, timeout time.Durat
 	deadline := time.Now().Add(timeout)
 	for group.Active() != 0 {
 		if time.Now().After(deadline) {
-			logger.Warningf("%s reset timed out waiting for %d active wrapped connections", name, group.Active())
+			stdlog.Printf("WARNING %s reset timed out waiting for %d active wrapped connections", name, group.Active())
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

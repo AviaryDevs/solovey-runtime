@@ -5,15 +5,15 @@ import (
 	"slices"
 	"sync"
 
-	coreprovider "github.com/AviaryDevs/solovey-ui/core/provider"
-	"github.com/AviaryDevs/solovey-ui/util/jsonfields"
+	"github.com/AviaryDevs/solovey-runtime/util/jsonfields"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/wireguard"
 
-	"github.com/AviaryDevs/solovey-ui/core/registry/facts"
+	"github.com/AviaryDevs/solovey-runtime/core/registry/facts"
 )
 
 const tailscaleBuildTag = "with_tailscale,with_gvisor"
+const extendedProviderName = "Shtorm Extended"
 
 // Device management needs the selected source's finite peer IPC API. This is
 // a source capability, not a provider-name or OS assumption.
@@ -98,7 +98,7 @@ type ProtocolFieldCapability struct {
 func CriticalProtocolFields() map[string]map[string]ProtocolFieldCapability {
 	result := map[string]map[string]ProtocolFieldCapability{}
 	for side, typ := range map[string]reflect.Type{"in": reflect.TypeFor[option.Hysteria2InboundOptions](), "out": reflect.TypeFor[option.Hysteria2OutboundOptions]()} {
-		result["hysteria2/"+side] = map[string]ProtocolFieldCapability{"realm": {Available: slices.Contains(jsonfields.Names(typ, false), "realm"), RequiredProvider: coreprovider.RequiredProviderName("shtorm_extended")}}
+		result["hysteria2/"+side] = map[string]ProtocolFieldCapability{"realm": {Available: slices.Contains(jsonfields.Names(typ, false), "realm"), RequiredProvider: extendedProviderName}}
 	}
 	// The foreign manager is a separate upstream control plane, not Solovey
 	// Users. Keep imported state preserved and inactive without advertising it.
@@ -109,7 +109,7 @@ func CriticalProtocolFields() map[string]map[string]ProtocolFieldCapability {
 	for _, kind := range []string{"wireguard", "warp"} {
 		result[kind+"/endpoint"] = map[string]ProtocolFieldCapability{}
 		for _, field := range []string{"amnezia", "preallocated_buffers_per_pool", "disable_pauses"} {
-			result[kind+"/endpoint"][field] = ProtocolFieldCapability{Available: slices.Contains(wireguardFields, field), RequiredProvider: coreprovider.RequiredProviderName("shtorm_extended")}
+			result[kind+"/endpoint"][field] = ProtocolFieldCapability{Available: slices.Contains(wireguardFields, field), RequiredProvider: extendedProviderName}
 		}
 	}
 	return result

@@ -5,8 +5,6 @@ package runtime
 import (
 	"encoding/json"
 	"testing"
-
-	"github.com/AviaryDevs/solovey-ui/internal/entities/credentials"
 )
 
 // Exercise the production registry and Scope rather than constructing a
@@ -22,7 +20,7 @@ func TestNativeOutboundRegisteredTrafficAndRestart(t *testing.T) {
 				var master string
 				remote, master = newSudokuFixture(t, fixture.transport, "chacha20-poly1305")
 				var err error
-				sudokuKey, err = credentials.SplitSudokuMaster(master)
+				sudokuKey, err = SplitSudokuMaster(master)
 				if err != nil {
 					t.Fatal(err)
 				}

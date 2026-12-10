@@ -14,7 +14,7 @@ func TestModuleSourceComparisonDoesNotGrantFutureSourceQualification(t *testing.
 	if !ModuleSourceMatches(info, source) {
 		t.Fatal("matching future immutable module declaration rejected")
 	}
-	if Resolve(info).State != Unknown || SourceIdentityVerified(Resolve(info)) {
+	if catalog.Resolve(info).State != Unknown || catalog.SourceIdentityVerified(catalog.Resolve(info)) {
 		t.Fatal("matching a supplied module declaration granted current catalog qualification")
 	}
 	for name, mutate := range map[string]func(*debug.BuildInfo, *Source){
@@ -44,13 +44,13 @@ func TestModuleSourceComparisonDoesNotGrantFutureSourceQualification(t *testing.
 
 func TestCatalogModuleTupleDoesNotPretendToObserveAnEngineRequirement(t *testing.T) {
 	for _, source := range pins.Sources {
-		projected := ResolveModule(source.Module, source.ProviderVersion, source.ModuleSum)
-		if !SourceIdentityVerified(projected) || projected.Source != source || projected.ArtifactState != Unknown {
+		projected := catalog.ResolveModule(source.Module, source.ProviderVersion, source.ModuleSum)
+		if !catalog.SourceIdentityVerified(projected) || projected.Source != source || projected.ArtifactState != Unknown {
 			t.Fatal("exact catalog tuple projection lost source facts")
 		}
 		metadata := buildFor(source)
 		metadata.Deps[0].Version = ""
-		if Resolve(metadata).State != Unknown || ModuleSourceMatches(metadata, source) {
+		if catalog.Resolve(metadata).State != Unknown || ModuleSourceMatches(metadata, source) {
 			t.Fatal("tuple projection bypassed the full build-info requirement check")
 		}
 	}
@@ -59,7 +59,7 @@ func TestCatalogModuleTupleDoesNotPretendToObserveAnEngineRequirement(t *testing
 		{pins.Sources[0].Module, pins.Sources[0].ProviderVersion, "unknown"},
 		{pins.Sources[0].Module, "v9.9.9", pins.Sources[0].ModuleSum},
 	} {
-		if identity := ResolveModule(tuple[0], tuple[1], tuple[2]); identity.State != Unknown || identity.ID != "" {
+		if identity := catalog.ResolveModule(tuple[0], tuple[1], tuple[2]); identity.State != Unknown || identity.ID != "" {
 			t.Fatal("unknown module tuple acquired a source projection")
 		}
 	}

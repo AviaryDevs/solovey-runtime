@@ -4,13 +4,13 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/AviaryDevs/solovey-ui/core/inboundidentity"
+	"github.com/AviaryDevs/solovey-runtime/core/inboundidentity"
 
-	corebox "github.com/AviaryDevs/solovey-ui/core/box"
-	"github.com/AviaryDevs/solovey-ui/core/registry"
-	singboxvalidation "github.com/AviaryDevs/solovey-ui/internal/singbox/validation"
-	logger "github.com/AviaryDevs/solovey-ui/logger"
+	singboxvalidation "github.com/AviaryDevs/solovey-runtime/config/rules"
+	corebox "github.com/AviaryDevs/solovey-runtime/core/box"
+	"github.com/AviaryDevs/solovey-runtime/core/registry"
 
+	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/service"
 )
@@ -59,7 +59,9 @@ func (c *Core) StartPrepared(sbConfig []byte, bindings []inboundidentity.Binding
 	if err != nil {
 		// Returning the error is essential: otherwise a zero/partial option set can
 		// make the caller mark the core as running while no inbound is listening.
-		logger.Error("Unable to decode core configuration")
+		if c.logSink != nil {
+			c.logSink.Log(log.LevelError, "runtime", "Unable to decode core configuration")
+		}
 		return err
 	}
 	prepare := c.prepareAPI

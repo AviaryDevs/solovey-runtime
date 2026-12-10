@@ -10,7 +10,7 @@ import (
 	"time"
 
 	hostcore "github.com/AviaryDevs/solovey-host/coreruntime"
-	coreprovider "github.com/AviaryDevs/solovey-ui/core/provider"
+	coreprovider "github.com/AviaryDevs/solovey-runtime/core/provider"
 	"github.com/sagernet/sing-box/daemon"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -21,7 +21,7 @@ import (
 // separate normal binary qualification exercises Current without this seam.
 func configureSelectionProvider(t *testing.T, c *Core) {
 	t.Helper()
-	data, err := os.ReadFile("../provider/pins.json")
+	data, err := os.ReadFile("../provider/testdata/pins.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,10 +29,14 @@ func configureSelectionProvider(t *testing.T, c *Core) {
 	if err := json.Unmarshal(data, &catalog); err != nil {
 		t.Fatal(err)
 	}
+	c.providerCatalog, err = coreprovider.NewCatalog(data)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, source := range catalog.Sources {
 		if source.ID == selectionFixtureProvider {
-			identity := coreprovider.ResolveModule(source.Module, source.ProviderVersion, source.ModuleSum)
-			if !coreprovider.SourceIdentityVerified(identity) {
+			identity := c.providerCatalog.ResolveModule(source.Module, source.ProviderVersion, source.ModuleSum)
+			if !c.providerCatalog.SourceIdentityVerified(identity) {
 				t.Fatal("unverified fixture provider")
 			}
 			c.selectionProvider = func() coreprovider.Identity { return identity }
