@@ -1,11 +1,11 @@
-package singboxconfig
+package baseconfig
 
 import (
 	"encoding/json"
 	"testing"
 )
 
-func TestBuildRuntimeConfigSetsRuntimeSections(t *testing.T) {
+func TestMergeRuntimeConfigSetsRuntimeSections(t *testing.T) {
 	base := json.RawMessage(`{
   "log": { "level": "info" },
   "dns": { "servers": [], "rules": [] },
@@ -19,7 +19,7 @@ func TestBuildRuntimeConfigSetsRuntimeSections(t *testing.T) {
   "future_top_level": { "enabled": true }
 }`)
 
-	built, err := BuildRuntimeConfig(base, RuntimeSections{
+	built, err := MergeRuntimeConfig(base, RuntimeSections{
 		Inbounds:  []map[string]any{{"tag": "runtime-in"}},
 		Outbounds: []map[string]any{{"tag": "runtime-out"}},
 		Services:  []map[string]any{{"tag": "runtime-service"}},
@@ -38,19 +38,19 @@ func TestBuildRuntimeConfigSetsRuntimeSections(t *testing.T) {
 			t.Fatalf("%s section was not preserved: %s", section, string(built))
 		}
 	}
-	assertSectionTag(t, config, SectionInbounds, "runtime-in", true)
-	assertSectionTag(t, config, SectionInbounds, "stale-in", false)
-	assertSectionTag(t, config, SectionOutbounds, "runtime-out", true)
-	assertSectionTag(t, config, SectionOutbounds, "stale-out", false)
-	assertSectionTag(t, config, SectionServices, "runtime-service", true)
-	assertSectionTag(t, config, SectionServices, "stale-service", false)
-	assertSectionTag(t, config, SectionEndpoints, "runtime-endpoint", true)
-	assertSectionTag(t, config, SectionEndpoints, "stale-endpoint", false)
+	assertSectionTag(t, config, sectionInbounds, "runtime-in", true)
+	assertSectionTag(t, config, sectionInbounds, "stale-in", false)
+	assertSectionTag(t, config, sectionOutbounds, "runtime-out", true)
+	assertSectionTag(t, config, sectionOutbounds, "stale-out", false)
+	assertSectionTag(t, config, sectionServices, "runtime-service", true)
+	assertSectionTag(t, config, sectionServices, "stale-service", false)
+	assertSectionTag(t, config, sectionEndpoints, "runtime-endpoint", true)
+	assertSectionTag(t, config, sectionEndpoints, "stale-endpoint", false)
 }
 
-func TestBuildRuntimeConfigRejectsInvalidBaseJSON(t *testing.T) {
-	if _, err := BuildRuntimeConfig(json.RawMessage(`not json`), RuntimeSections{}); err == nil {
-		t.Fatal("BuildRuntimeConfig must reject malformed base JSON")
+func TestMergeRuntimeConfigRejectsInvalidBaseJSON(t *testing.T) {
+	if _, err := MergeRuntimeConfig(json.RawMessage(`not json`), RuntimeSections{}); err == nil {
+		t.Fatal("MergeRuntimeConfig must reject malformed base JSON")
 	}
 }
 

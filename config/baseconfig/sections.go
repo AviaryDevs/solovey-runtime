@@ -1,14 +1,12 @@
-package singboxconfig
+package baseconfig
 
-import (
-	"encoding/json"
-)
+import "encoding/json"
 
 const (
-	SectionInbounds  = "inbounds"
-	SectionOutbounds = "outbounds"
-	SectionServices  = "services"
-	SectionEndpoints = "endpoints"
+	sectionInbounds  = "inbounds"
+	sectionOutbounds = "outbounds"
+	sectionServices  = "services"
+	sectionEndpoints = "endpoints"
 )
 
 type RuntimeSections struct {
@@ -18,52 +16,33 @@ type RuntimeSections struct {
 	Endpoints any
 }
 
-func BuildRuntimeConfig(base json.RawMessage, sections RuntimeSections) ([]byte, error) {
-	merged, err := MergeRuntimeConfig(base, sections)
-	if err != nil {
-		return nil, err
-	}
-	return PrepareRuntimeAssets(merged)
-}
-
 // MergeRuntimeConfig is read-only. Migration previews and preflight must inspect
 // the complete candidate before any managed asset download or file publication.
 func MergeRuntimeConfig(base json.RawMessage, sections RuntimeSections) ([]byte, error) {
-	doc, err := ParseBaseConfig(base)
+	doc, err := parseBaseConfig(base)
 	if err != nil {
 		return nil, err
 	}
-	if err := doc.SetSection(SectionInbounds, sections.Inbounds); err != nil {
+	if err := doc.setSection(sectionInbounds, sections.Inbounds); err != nil {
 		return nil, err
 	}
-	if err := doc.SetSection(SectionOutbounds, sections.Outbounds); err != nil {
+	if err := doc.setSection(sectionOutbounds, sections.Outbounds); err != nil {
 		return nil, err
 	}
-	if err := doc.SetSection(SectionServices, sections.Services); err != nil {
+	if err := doc.setSection(sectionServices, sections.Services); err != nil {
 		return nil, err
 	}
-	if err := doc.SetSection(SectionEndpoints, sections.Endpoints); err != nil {
+	if err := doc.setSection(sectionEndpoints, sections.Endpoints); err != nil {
 		return nil, err
 	}
-	merged, err := doc.MarshalIndented()
+	merged, err := doc.marshalIndented()
 	if err != nil {
 		return nil, err
 	}
 	return []byte(merged), nil
 }
 
-func PrepareRuntimeAssets(mergedBytes json.RawMessage) ([]byte, error) {
-	if err := EnsureManagedRuleSetsForConfig(mergedBytes); err != nil {
-		return nil, err
-	}
-	runtimeConfig, err := RewriteManagedRuleSetsForRuntime(mergedBytes)
-	if err != nil {
-		return nil, err
-	}
-	return runtimeConfig, nil
-}
-
-func (d *Document) SetSection(section string, value any) error {
+func (d *document) setSection(section string, value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err

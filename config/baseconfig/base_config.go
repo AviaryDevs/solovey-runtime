@@ -1,4 +1,6 @@
-package singboxconfig
+// Package baseconfig validates and assembles local Core configuration without
+// opening a store, reserving resources, or acquiring managed assets.
+package baseconfig
 
 import (
 	"bytes"
@@ -33,54 +35,59 @@ const DefaultBaseConfig = `{
   "experimental": {}
 }`
 
-type Document struct {
+type document struct {
 	raw      json.RawMessage
 	sections map[string]json.RawMessage
 }
 
-func ParseBaseConfig(config json.RawMessage) (Document, error) {
+func parseBaseConfig(config json.RawMessage) (document, error) {
 	trimmed := bytes.TrimSpace(config)
 	if len(trimmed) == 0 {
-		return Document{}, fmt.Errorf("config must be a JSON object")
+		return document{}, fmt.Errorf("config must be a JSON object")
 	}
 
 	sections := map[string]json.RawMessage{}
 	if err := json.Unmarshal(trimmed, &sections); err != nil {
-		return Document{}, fmt.Errorf("config must be a JSON object: %w", err)
+		return document{}, fmt.Errorf("config must be a JSON object: %w", err)
 	}
 	if sections == nil {
-		return Document{}, fmt.Errorf("config must be a JSON object")
+		return document{}, fmt.Errorf("config must be a JSON object")
 	}
 
-	return Document{
+	return document{
 		raw:      append(json.RawMessage(nil), trimmed...),
 		sections: sections,
 	}, nil
 }
 
-func NormalizeBaseConfig(config json.RawMessage) (string, error) {
-	doc, err := ParseBaseConfig(config)
+// NormalizeBaseConfig validates editable sections and formats the complete
+// document. A composer may supply its managed-path projection; it runs only
+// after the object check and before validation, on owned bytes.
+func NormalizeBaseConfig(config json.RawMessage, projectManagedPaths func(json.RawMessage) (json.RawMessage, error)) (string, error) {
+	doc, err := parseBaseConfig(config)
 	if err != nil {
 		return "", err
 	}
-	config, _, err = NormalizeManagedRuleSetsForStorage(doc.raw)
-	if err != nil {
-		return "", err
+	if projectManagedPaths != nil {
+		projected, err := projectManagedPaths(doc.raw)
+		if err != nil {
+			return "", err
+		}
+		doc, err = parseBaseConfig(projected)
+		if err != nil {
+			return "", err
+		}
 	}
-	doc, err = ParseBaseConfig(config)
-	if err != nil {
-		return "", err
-	}
-	if err := doc.ValidateEditableSections(); err != nil {
+	if err := doc.validateEditableSections(); err != nil {
 		return "", err
 	}
 	if err := validateControlAPIListeners(doc.raw); err != nil {
 		return "", err
 	}
-	return doc.MarshalIndented()
+	return doc.marshalIndented()
 }
 
-func (d Document) ValidateEditableSections() error {
+func (d document) validateEditableSections() error {
 	if err := d.validateObjectSectionFields("dns", []string{"servers", "rules"}); err != nil {
 		return err
 	}
@@ -96,7 +103,7 @@ func (d Document) ValidateEditableSections() error {
 	return nil
 }
 
-func (d Document) MarshalIndented() (string, error) {
+func (d document) marshalIndented() (string, error) {
 	configs, err := json.MarshalIndent(d.raw, "", "  ")
 	if err != nil {
 		return "", err
@@ -104,7 +111,7 @@ func (d Document) MarshalIndented() (string, error) {
 	return string(configs), nil
 }
 
-func (d Document) validateObjectSectionFields(section string, arrayFields []string) error {
+func (d document) validateObjectSectionFields(section string, arrayFields []string) error {
 	obj, ok, err := d.objectSection(section)
 	if err != nil || !ok {
 		return err
@@ -121,7 +128,7 @@ func (d Document) validateObjectSectionFields(section string, arrayFields []stri
 	return nil
 }
 
-func (d Document) validateUniqueTaggedObjects(section string, field string) error {
+func (d document) validateUniqueTaggedObjects(section string, field string) error {
 	obj, ok, err := d.objectSection(section)
 	if err != nil || !ok {
 		return err
@@ -145,11 +152,11 @@ func (d Document) validateUniqueTaggedObjects(section string, field string) erro
 		if section == "route" && field == "rule_set" {
 			tags, err := RuleSetTags(rawTag)
 			if err != nil {
-				return diagnostics.FirstError([]diagnostics.Finding{ruleSetFailure(fmt.Sprintf("route.rule_set[%d].tag", i), "ruleset_tag_invalid", "Use a nonempty rule-set tag or tag list.")})
+				return ruleSetTagRejection(i, "ruleset_tag_invalid", "Use a nonempty rule-set tag or tag list.")
 			}
 			for _, tag := range tags {
 				if _, exists := seen[tag]; exists {
-					return diagnostics.FirstError([]diagnostics.Finding{ruleSetFailure(fmt.Sprintf("route.rule_set[%d].tag", i), "ruleset_tag_duplicate", "All rule-set tags, including list members, must be unique.")})
+					return ruleSetTagRejection(i, "ruleset_tag_duplicate", "All rule-set tags, including list members, must be unique.")
 				}
 				seen[tag] = struct{}{}
 			}
@@ -170,7 +177,14 @@ func (d Document) validateUniqueTaggedObjects(section string, field string) erro
 	return nil
 }
 
-func (d Document) objectSection(section string) (map[string]json.RawMessage, bool, error) {
+func ruleSetTagRejection(index int, code, message string) error {
+	return &diagnostics.Rejection{Finding: diagnostics.Finding{
+		Kind: "rule_set", Path: fmt.Sprintf("route.rule_set[%d].tag", index), Code: code, Severity: diagnostics.Error,
+		Message: message, MigrationOutcome: diagnostics.ManualRequired, OperatorActionRequired: true,
+	}}
+}
+
+func (d document) objectSection(section string) (map[string]json.RawMessage, bool, error) {
 	raw, ok := d.sections[section]
 	if !ok {
 		return nil, false, nil

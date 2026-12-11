@@ -1,4 +1,4 @@
-package singboxconfig
+package baseconfig
 
 import (
 	"encoding/json"

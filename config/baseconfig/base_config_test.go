@@ -1,7 +1,8 @@
-package singboxconfig
+package baseconfig
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,7 @@ func TestDefaultBaseConfigIsValidJSON(t *testing.T) {
 }
 
 func TestParseBaseConfigExposesDNSAndRouteSections(t *testing.T) {
-	doc, err := ParseBaseConfig(json.RawMessage(`{"dns":{"servers":[]},"route":{"rules":[]}}`))
+	doc, err := parseBaseConfig(json.RawMessage(`{"dns":{"servers":[]},"route":{"rules":[]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,12 +50,13 @@ func TestNormalizeBaseConfigRejectsInvalidEditableSectionShapes(t *testing.T) {
 		{name: "route rule set is object", config: json.RawMessage(`{"route":{"rule_set":{}}}`), wantErr: "config.route.rule_set must be a JSON array"},
 		{name: "duplicate DNS server tag", config: json.RawMessage(`{"dns":{"servers":[{"tag":"main"},{"tag":"main"}]}}`), wantErr: `config.dns.servers has duplicate tag "main"`},
 		{name: "duplicate route rule set tag", config: json.RawMessage(`{"route":{"rule_set":[{"tag":"geo"},{"tag":"geo"}]}}`), wantErr: `route.rule_set[1].tag [ruleset_tag_duplicate]`},
+		{name: "duplicate route rule set list member", config: json.RawMessage(`{"route":{"rule_set":[{"tag":["geo","geo"]}]}}`), wantErr: `route.rule_set[0].tag [ruleset_tag_duplicate]`},
 		{name: "dns server tag is not string", config: json.RawMessage(`{"dns":{"servers":[{"tag":42}]}}`), wantErr: "config.dns.servers[0].tag must be a string"},
 		{name: "route rule set entry is not object", config: json.RawMessage(`{"route":{"rule_set":["geo"]}}`), wantErr: "config.route.rule_set must contain JSON objects"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := NormalizeBaseConfig(tt.config)
+			_, err := NormalizeBaseConfig(tt.config, nil)
 			if err == nil {
 				t.Fatal("expected invalid config to be rejected")
 			}
@@ -73,7 +75,7 @@ func TestNormalizeBaseConfigRestrictsControlAPIListenersToLoopback(t *testing.T)
 	}
 	for _, config := range accepted {
 		t.Run("accept "+string(config), func(t *testing.T) {
-			if _, err := NormalizeBaseConfig(config); err != nil {
+			if _, err := NormalizeBaseConfig(config, nil); err != nil {
 				t.Fatalf("expected loopback listener to be accepted: %v", err)
 			}
 		})
@@ -91,7 +93,7 @@ func TestNormalizeBaseConfigRestrictsControlAPIListenersToLoopback(t *testing.T)
 	}
 	for _, tt := range rejected {
 		t.Run("reject "+string(tt.config), func(t *testing.T) {
-			_, err := NormalizeBaseConfig(tt.config)
+			_, err := NormalizeBaseConfig(tt.config, nil)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
 			}
@@ -100,7 +102,7 @@ func TestNormalizeBaseConfigRestrictsControlAPIListenersToLoopback(t *testing.T)
 }
 
 func TestNormalizeBaseConfigPreservesUnknownTopLevelFields(t *testing.T) {
-	normalized, err := NormalizeBaseConfig(json.RawMessage(`{"future_top_level":{"enabled":true},"dns":{"servers":[]},"route":{"rules":[]}}`))
+	normalized, err := NormalizeBaseConfig(json.RawMessage(`{"future_top_level":{"enabled":true},"dns":{"servers":[]},"route":{"rules":[]}}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,5 +112,28 @@ func TestNormalizeBaseConfigPreservesUnknownTopLevelFields(t *testing.T) {
 	}
 	if _, ok := decoded["future_top_level"]; !ok {
 		t.Fatalf("unknown top-level field was dropped: %s", normalized)
+	}
+}
+
+func TestNormalizeBaseConfigFencesTheManagedPathProjection(t *testing.T) {
+	called := false
+	project := func(json.RawMessage) (json.RawMessage, error) {
+		called = true
+		return json.RawMessage(`{"experimental":{"clash_api":{"external_controller":"0.0.0.0:9090"}}}`), nil
+	}
+	if _, err := NormalizeBaseConfig(json.RawMessage(`null`), project); err == nil || called {
+		t.Fatalf("invalid object reached the projection: called=%v err=%v", called, err)
+	}
+	if _, err := NormalizeBaseConfig(json.RawMessage(`{}`), project); err == nil || !called || !strings.Contains(err.Error(), "loopback") {
+		t.Fatalf("projected document bypassed the listener check: called=%v err=%v", called, err)
+	}
+	input := json.RawMessage(`{"dns":{"servers":[]}}`)
+	wantErr := errors.New("managed path rejected")
+	_, err := NormalizeBaseConfig(input, func(owned json.RawMessage) (json.RawMessage, error) {
+		owned[0] = '!'
+		return nil, wantErr
+	})
+	if !errors.Is(err, wantErr) || string(input) != `{"dns":{"servers":[]}}` {
+		t.Fatalf("projection did not preserve caller bytes and rejection: %s %v", input, err)
 	}
 }
