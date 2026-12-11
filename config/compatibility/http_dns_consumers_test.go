@@ -1,4 +1,4 @@
-package singboxconfig
+package compatibility
 
 import (
 	"encoding/json"
@@ -30,7 +30,7 @@ func TestNativeACMEHTTPConsumerUsesItsOwnPolicy(t *testing.T) {
 	providers[0]["http_client"] = dnsJSON("missing")
 	root["certificate_providers"] = dnsJSON(providers)
 	raw, _ := json.Marshal(root)
-	if _, err := ValidateHTTPConfig(raw); err == nil {
+	if _, err := ValidateHTTPConfig(raw, ManagedRuleSet{}); err == nil {
 		t.Fatal("missing native provider HTTP reference accepted")
 	}
 	delete(providers[0], "http_client")

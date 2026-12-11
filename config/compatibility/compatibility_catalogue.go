@@ -1,4 +1,4 @@
-package singboxconfig
+package compatibility
 
 import "github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 

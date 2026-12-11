@@ -1,14 +1,16 @@
-package singboxconfig
+package compatibility
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 	"github.com/AviaryDevs/solovey-runtime/config/rulepolicy"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 )
 
@@ -34,7 +36,35 @@ func RuleSetTags(raw json.RawMessage) ([]string, error) {
 	return tags, nil
 }
 
-func RuleSetFindings(config []byte, historical bool) []diagnostics.Finding {
+// ManagedRuleSet identifies the local policy asset admitted by a composer.
+// A zero value reserves no tag or filesystem path.
+type ManagedRuleSet struct {
+	Tag         string
+	StoredPath  string
+	RuntimePath string
+}
+
+func (m ManagedRuleSet) matchesPath(candidate string) bool {
+	return candidate != "" && (candidate == m.StoredPath || candidate == m.RuntimePath)
+}
+
+// IdentityFinding rejects alternate definitions of the reserved managed tag.
+func (m ManagedRuleSet) IdentityFinding(set map[string]json.RawMessage, tags []string, path string) *diagnostics.Finding {
+	if m.Tag == "" || !slices.Contains(tags, m.Tag) {
+		return nil
+	}
+	conflict := len(tags) != 1 || dnsString(set, "type") != C.RuleSetTypeLocal || !m.matchesPath(dnsString(set, "path")) || (dnsString(set, "format") != "" && dnsString(set, "format") != C.RuleSetFormatBinary)
+	for _, key := range []string{"url", "download_detour", "http_client", "initial_path", "update_interval", "rules"} {
+		conflict = conflict || activeDNSRaw(set[key])
+	}
+	if conflict {
+		finding := ruleSetFailure(path, "ruleset_managed_identity_conflict", "Resolve the operator definition versus the reserved local managed identity. Use a custom tag or select the managed asset explicitly; original fields are preserved.")
+		return &finding
+	}
+	return nil
+}
+
+func RuleSetFindings(config []byte, historical bool, managed ManagedRuleSet) []diagnostics.Finding {
 	var root dnsObject
 	if json.Unmarshal(config, &root) != nil {
 		return []diagnostics.Finding{ruleSetFailure("config", "invalid_json", "Configuration must be an object.")}
@@ -66,7 +96,7 @@ func RuleSetFindings(config []byte, historical bool) []diagnostics.Finding {
 			}
 			seen[tag] = true
 		}
-		if finding := managedRuSmartIdentityFinding(set, tags, path); finding != nil {
+		if finding := managed.IdentityFinding(set, tags, path); finding != nil {
 			findings = append(findings, *finding)
 			continue
 		}
@@ -95,22 +125,22 @@ func RuleSetFindings(config []byte, historical bool) []diagnostics.Finding {
 				findings = append(findings, ruleSetFailure(path+".url", "ruleset_url_invalid", "Remote rule sets require an HTTP or HTTPS URL."))
 			}
 		}
-		if initial := dnsString(set, "initial_path"); initial != "" && initial != managedRuSmartRuleSetRelativePath && initial != managedRuSmartRuleSetPath() {
+		if initial := dnsString(set, "initial_path"); initial != "" && !managed.matchesPath(initial) {
 			findings = append(findings, ruleSetFailure(path+".initial_path", "ruleset_initial_path_unmanaged", "Select the existing owner-managed rule-set seed path; arbitrary host paths are unavailable."))
 		}
 		var rules []dnsObject
 		_ = json.Unmarshal(set["rules"], &rules)
 		isFlat := len(rules) == 1 && dnsString(rules[0], "type") != "logical" && !dnsBool(rules[0], "invert")
-		if len(tags) == 1 && tags[0] == managedRuSmartRuleSetTag && dnsString(set, "type") == "local" && (dnsString(set, "path") == managedRuSmartRuleSetRelativePath || dnsString(set, "path") == managedRuSmartRuleSetPath()) {
+		if len(tags) == 1 && tags[0] == managed.Tag && dnsString(set, "type") == "local" && managed.matchesPath(dnsString(set, "path")) {
 			isFlat = true
 		}
 		for _, tag := range tags {
 			flat[tag] = isFlat
 		}
 	}
-	// The same bounded traversal covers nested route and DNS references. W1
-	// still owns action validation. This owner only reasons about set identity
-	// and the changed grouped matching boundary.
+	// The same bounded traversal covers nested route and DNS references.
+	// The rule validator owns actions. This check covers set identity and
+	// grouped matching.
 	for _, section := range []string{"route", "dns"} {
 		var object dnsObject
 		_ = json.Unmarshal(root[section], &object)

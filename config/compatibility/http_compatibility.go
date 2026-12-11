@@ -1,4 +1,4 @@
-package singboxconfig
+package compatibility
 
 import (
 	"bytes"
@@ -25,21 +25,21 @@ type HTTPCompatibility struct {
 	Findings  []diagnostics.Finding `json:"findings"`
 }
 
-func PrepareHTTPUpgrade(config []byte) (HTTPCompatibility, error) {
-	return prepareHTTP(config, true, true)
+func PrepareHTTPUpgrade(config []byte, managed ManagedRuleSet) (HTTPCompatibility, error) {
+	return prepareHTTP(config, true, true, managed)
 }
 
 // PrepareHTTPDownloads stages HTTP paths for an explicitly edited current
 // candidate. Historical grouped-rule review remains owned by PrepareHTTPUpgrade.
-func PrepareHTTPDownloads(config []byte) (HTTPCompatibility, error) {
-	return prepareHTTP(config, true, false)
+func PrepareHTTPDownloads(config []byte, managed ManagedRuleSet) (HTTPCompatibility, error) {
+	return prepareHTTP(config, true, false, managed)
 }
-func ValidateHTTPConfig(config []byte) ([]diagnostics.Finding, error) {
-	result, err := prepareHTTP(config, false, false)
+func ValidateHTTPConfig(config []byte, managed ManagedRuleSet) ([]diagnostics.Finding, error) {
+	result, err := prepareHTTP(config, false, false, managed)
 	return result.Findings, err
 }
 
-func prepareHTTP(config []byte, historical, historicalGroups bool) (HTTPCompatibility, error) {
+func prepareHTTP(config []byte, historical, historicalGroups bool, managed ManagedRuleSet) (HTTPCompatibility, error) {
 	result := HTTPCompatibility{Original: bytes.Clone(config), Candidate: bytes.Clone(config), Outcome: diagnostics.LosslessAutomatic}
 	var root dnsObject
 	if json.Unmarshal(config, &root) != nil || root == nil {
@@ -81,7 +81,7 @@ func prepareHTTP(config []byte, historical, historicalGroups bool) (HTTPCompatib
 	if defaultClient != "" && !httpTagPresent(clients, defaultClient) {
 		result.Findings = append(result.Findings, httpFailure("route.default_http_client", "http_client_reference_missing", "Select an existing shared HTTP client."))
 	}
-	result.Findings = append(result.Findings, RuleSetFindings(config, historicalGroups)...)
+	result.Findings = append(result.Findings, RuleSetFindings(config, historicalGroups, managed)...)
 	var providers []dnsObject
 	_ = json.Unmarshal(root["certificate_providers"], &providers)
 	for i, provider := range providers {

@@ -1,4 +1,4 @@
-package singboxconfig
+package compatibility
 
 import (
 	"bytes"
@@ -161,9 +161,6 @@ func TestDNSNewInputRequiresExplicitUpgradeButAcceptsChosenLocalPolicy(t *testin
 	}
 	if _, err := ValidateDNSConfig([]byte(`{"dns":{"servers":[{"type":"local","tag":"local"}],"rules":[{"domain_suffix":["local"],"server":"local"}]}}`)); err != nil {
 		t.Fatal("explicit new multicast choice rejected")
-	}
-	if len(EditorContract().DNSActions["evaluate"]) == 0 || len(EditorContract().TUNDNSModes) != 3 {
-		t.Fatal("pinned editor contract missing")
 	}
 }
 

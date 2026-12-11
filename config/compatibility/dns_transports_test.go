@@ -1,14 +1,12 @@
-package singboxconfig
+package compatibility
 
 import (
 	"bytes"
 	"encoding/json"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	capabilities "github.com/AviaryDevs/solovey-ui/internal/entities/capabilities"
 )
 
 func TestNativeDNSReferencesUseSelectedProvider(t *testing.T) {
@@ -65,7 +63,7 @@ func TestNativeDNSHistoryProjectsOnlyEffectiveState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	servers, _ := dnsTransportSections(result)
+	servers, _ := DNSTransportSections(result)
 	if registry.Resolve("dns", "fallback").Available() {
 		if !bytes.Equal(result, source) || len(findings) != 0 {
 			t.Fatal("supporting provider changed available DNS state")
@@ -159,7 +157,8 @@ func TestSelectedDNSPortableContracts(t *testing.T) {
 }
 
 func TestDNSRuntimeChecksEverySelectedInterfaceAndBusOwner(t *testing.T) {
-	environment := capabilities.Environment{InterfacesAvailable: true, Interfaces: []capabilities.Interface{{Name: "good", Eligible: true}, {Name: "bad"}}, SystemBusAvailable: true, Resolve1Name: capabilities.Resolve1NameUnclaimed}
+	ready := DNSCapability{Available: true}
+	environment := DNSRuntimeEnvironment{MDNS: ready, ResolvedDNS: ready, ResolvedService: ready, MulticastInterfaces: []string{"good"}}
 	for _, interfaces := range []any{nil, "good", []string{"good"}} {
 		source, _ := json.Marshal(map[string]any{"dns": map[string]any{"servers": []any{map[string]any{"type": "mdns", "interface": interfaces}}}})
 		if findings := DNSRuntimeFindings(source, environment); len(findings) != 0 {
@@ -173,11 +172,11 @@ func TestDNSRuntimeChecksEverySelectedInterfaceAndBusOwner(t *testing.T) {
 		t.Fatal("unusable scalar interface accepted")
 	}
 	source := []byte(`{"dns":{"servers":[{"type":"resolved","service":"resolver"}]},"services":[{"type":"resolved","tag":"resolver"}]}`)
-	if findings := DNSRuntimeFindings(source, environment); runtime.GOOS == "linux" && len(findings) != 0 || runtime.GOOS != "linux" && len(findings) == 0 {
+	if findings := DNSRuntimeFindings(source, environment); len(findings) != 0 {
 		t.Fatalf("platform facts: %+v", findings)
 	}
-	environment.Resolve1Name = capabilities.Resolve1NameOtherProcess
-	if len(DNSRuntimeFindings(source, environment)) == 0 {
+	environment.ResolvedService = DNSCapability{Reason: "dns_resolve1_name_owned"}
+	if !hasDNSCode(DNSRuntimeFindings(source, environment), "dns_resolve1_name_owned") {
 		t.Fatal("other resolve1 owner authorized")
 	}
 	if findings := DNSSelectedTransportFindings(source); len(findings) != 0 {

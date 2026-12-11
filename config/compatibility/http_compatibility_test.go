@@ -1,4 +1,4 @@
-package singboxconfig
+package compatibility
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ func TestHTTPMemoryBytesRejectsWrappingNegativeInput(t *testing.T) {
 		}
 		for _, value := range []string{"-1", "0", `"1MB"`} {
 			source := []byte(fmt.Sprintf(`{"http_clients":[{"tag":"sized","engine":"go","version":%d,"stream_receive_window":%s}]}`, version, value))
-			prepared, err := PrepareHTTPUpgrade(source)
+			prepared, err := PrepareHTTPUpgrade(source, ManagedRuleSet{})
 			if value == "-1" {
 				if err == nil || !bytes.Equal(prepared.Candidate, source) {
 					t.Fatal("negative size wrapped or lost its preimage")
@@ -38,7 +38,7 @@ func TestHTTPMemoryBytesRejectsWrappingNegativeInput(t *testing.T) {
 
 func TestHTTPReferencesUseCompleteCandidateCatalogue(t *testing.T) {
 	stored := []byte(`{"http_clients":[{"tag":"shared","engine":"go","version":2,"detour":"proxy"}],"route":{"default_http_client":"shared"}}`)
-	if _, err := ValidateHTTPConfig(stored); err != nil {
+	if _, err := ValidateHTTPConfig(stored, ManagedRuleSet{}); err != nil {
 		t.Fatal("base-only validation invented an absent entity catalogue")
 	}
 	for _, raw := range []string{
@@ -46,7 +46,7 @@ func TestHTTPReferencesUseCompleteCandidateCatalogue(t *testing.T) {
 		`{"route":{"default_http_client":42}}`,
 		`{"route":{"rule_set":[{"tag":"x","type":"remote","url":"file:///tmp/custom"}]}}`,
 	} {
-		prepared, err := PrepareHTTPUpgrade([]byte(raw))
+		prepared, err := PrepareHTTPUpgrade([]byte(raw), ManagedRuleSet{})
 		if err == nil || !bytes.Equal(prepared.Candidate, []byte(raw)) {
 			t.Fatal("invalid reference lost preimage")
 		}
@@ -55,7 +55,7 @@ func TestHTTPReferencesUseCompleteCandidateCatalogue(t *testing.T) {
 
 func TestHTTPUpgradeFreezesIndependentDownloadAndDefaultPolicies(t *testing.T) {
 	raw := []byte(`{"route":{"final":"proxy","rule_set":[{"type":"remote","tag":"direct-set","url":"https://operator.example/custom.srs","download_detour":"direct","update_interval":"2h"},{"type":"remote","tag":"implicit-set","url":"https://operator.example/other.srs","http_client":{}}]},"outbounds":[{"type":"direct","tag":"direct"},{"type":"socks","tag":"proxy","server":"127.0.0.1","server_port":1080}]}`)
-	result, err := PrepareHTTPUpgrade(raw)
+	result, err := PrepareHTTPUpgrade(raw, ManagedRuleSet{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,14 +85,14 @@ func TestHTTPUpgradeFreezesIndependentDownloadAndDefaultPolicies(t *testing.T) {
 			t.Fatal("proxy detour lost")
 		}
 	}
-	second, err := PrepareHTTPUpgrade(result.Candidate)
+	second, err := PrepareHTTPUpgrade(result.Candidate, ManagedRuleSet{})
 	if err != nil || !bytes.Equal(second.Candidate, result.Candidate) {
 		t.Fatal("HTTP migration is not byte idempotent")
 	}
-	if _, err := ValidateHTTPConfig(result.Candidate); err != nil {
+	if _, err := ValidateHTTPConfig(result.Candidate, ManagedRuleSet{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ValidateHTTPConfig(raw); err == nil {
+	if _, err := ValidateHTTPConfig(raw, ManagedRuleSet{}); err == nil {
 		t.Fatal("strict writes silently converted legacy download intent")
 	}
 }
@@ -110,7 +110,7 @@ func TestHTTPConflictsPreservePreimageAndSafeReasons(t *testing.T) {
 	for _, test := range cases {
 		t.Run(test.code, func(t *testing.T) {
 			raw := []byte(test.raw)
-			result, err := PrepareHTTPUpgrade(raw)
+			result, err := PrepareHTTPUpgrade(raw, ManagedRuleSet{})
 			if err == nil || !bytes.Equal(raw, result.Candidate) || result.Outcome != diagnostics.ManualRequired {
 				t.Fatal("manual source was changed or activated")
 			}
@@ -123,7 +123,7 @@ func TestHTTPConflictsPreservePreimageAndSafeReasons(t *testing.T) {
 			}
 		})
 	}
-	_, err := ValidateHTTPConfig([]byte(`{"http_clients":[{"tag":"private-canary","version":9,"headers":{"X-Witness":["private-canary"]}}]}`))
+	_, err := ValidateHTTPConfig([]byte(`{"http_clients":[{"tag":"private-canary","version":9,"headers":{"X-Witness":["private-canary"]}}]}`), ManagedRuleSet{})
 	if err == nil || strings.Contains(err.Error(), "private-canary") {
 		t.Fatal("submitted HTTP fields leaked through diagnostics")
 	}
@@ -132,7 +132,7 @@ func TestHTTPConflictsPreservePreimageAndSafeReasons(t *testing.T) {
 func TestHTTPUpgradeRetainsExplicitFalseAndZeroInDirectOptions(t *testing.T) {
 	for _, fields := range []string{`"reuse_addr":false,"routing_mark":0`, `"udp_fragment":false`} {
 		raw := []byte(`{"route":{"final":"direct","rule_set":[{"tag":"operator","type":"remote","url":"https://operator.example/custom.srs","download_detour":"direct"}]},"outbounds":[{"type":"direct","tag":"direct",` + fields + `}]}`)
-		prepared, err := PrepareHTTPUpgrade(raw)
+		prepared, err := PrepareHTTPUpgrade(raw, ManagedRuleSet{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +172,7 @@ func TestHTTPPolicyReuseAndCollision(t *testing.T) {
 
 func TestRuleSetListNamespaceAndHeadlessBudgets(t *testing.T) {
 	valid := []byte(`{"route":{"rule_set":[{"type":"remote","tag":["a","b"],"url":"https://operator.example/{tag}.srs","http_client":{"engine":"go","version":2}}],"rules":[{"rule_set":"b","action":"reject"}]}}`)
-	if _, err := ValidateHTTPConfig(valid); err != nil {
+	if _, err := ValidateHTTPConfig(valid, ManagedRuleSet{}); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct{ raw, code string }{
@@ -183,7 +183,7 @@ func TestRuleSetListNamespaceAndHeadlessBudgets(t *testing.T) {
 		{`{"route":{"rules":[{"rule_set":"missing","action":"reject"}]}}`, "ruleset_reference_missing"},
 	}
 	for _, test := range cases {
-		findings := RuleSetFindings([]byte(test.raw), false)
+		findings := RuleSetFindings([]byte(test.raw), false, ManagedRuleSet{})
 		found := false
 		for _, finding := range findings {
 			found = found || finding.Code == test.code
@@ -196,7 +196,7 @@ func TestRuleSetListNamespaceAndHeadlessBudgets(t *testing.T) {
 	for i := 0; i < 65; i++ {
 		branch = `{"type":"logical","mode":"or","rules":[` + branch + `]}`
 	}
-	findings := RuleSetFindings([]byte(`{"route":{"rule_set":[{"type":"inline","tag":"deep","rules":[`+branch+`]}]}}`), false)
+	findings := RuleSetFindings([]byte(`{"route":{"rule_set":[{"type":"inline","tag":"deep","rules":[`+branch+`]}]}}`), false, ManagedRuleSet{})
 	if diagnostics.FirstError(findings) == nil || findings[0].Code != "rule_budget_exceeded" {
 		t.Fatal("headless recursion reached official decoding before its owner budget")
 	}

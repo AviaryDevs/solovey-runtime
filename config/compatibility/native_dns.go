@@ -1,4 +1,4 @@
-package singboxconfig
+package compatibility
 
 import (
 	"bytes"
@@ -100,8 +100,8 @@ func nativeDNSFindings(servers []dnsObject) []diagnostics.Finding {
 // ValidateDNSCapabilityEdits permits unchanged historical objects and explicit
 // removal. It cannot turn preservation into creation, mutation or conversion.
 func ValidateDNSCapabilityEdits(previous, candidate []byte) error {
-	oldServers, _ := dnsTransportSections(previous)
-	newServers, _ := dnsTransportSections(candidate)
+	oldServers, _ := DNSTransportSections(previous)
+	newServers, _ := DNSTransportSections(candidate)
 	oldCounts := make(map[string]int)
 	oldTags := make(map[string]string)
 	for _, server := range oldServers {
@@ -143,7 +143,7 @@ func dnsSemanticIdentity(server dnsObject) string {
 // resolver fails closed; in particular, removing the implicit first server must
 // never silently select a different DNS policy.
 func ProjectDNSCapabilities(config []byte) ([]byte, []diagnostics.Finding, error) {
-	servers, _ := dnsTransportSections(config)
+	servers, _ := DNSTransportSections(config)
 	omitted := make(map[string]bool)
 	for i, server := range servers {
 		fact := registry.Resolve("dns", dnsString(server, "type"))

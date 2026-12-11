@@ -1,14 +1,13 @@
-package singboxconfig
+package compatibility
 
 import (
 	"encoding/json"
-	entitytls "github.com/AviaryDevs/solovey-ui/internal/entities/tls"
 	"net/netip"
 	"net/url"
 )
 
-// Supplies actual panel-side HTTP lookups to the DNS owner. Proxy detours
-// resolve remotely; direct policies use the panel's DNS router.
+// Supplies host-local HTTP lookups to the DNS owner. Proxy detours resolve
+// remotely, and direct policies use the local DNS router.
 func coreHTTPDomainConsumers(root dnsObject) []dnsObject {
 	var route dnsObject
 	_ = json.Unmarshal(root["route"], &route)
@@ -64,7 +63,7 @@ func coreHTTPDomainConsumers(root dnsObject) []dnsObject {
 			continue
 		}
 		raw, _ := json.Marshal(provider)
-		for _, request := range entitytls.NativeHTTPConsumers(raw) {
+		for _, request := range nativeHTTPConsumers(raw) {
 			address, err := url.Parse(request.URL)
 			if err != nil || address.Hostname() == "" {
 				continue

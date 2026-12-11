@@ -1,4 +1,4 @@
-package singboxconfig
+package compatibility
 
 import (
 	"context"
@@ -10,11 +10,11 @@ import (
 
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	entitycapabilities "github.com/AviaryDevs/solovey-ui/internal/entities/capabilities"
 	"github.com/sagernet/sing-box/option"
 )
 
-func dnsTransportSections(config []byte) (servers, services []dnsObject) {
+// DNSTransportSections decodes the selected configuration sections without IO.
+func DNSTransportSections(config []byte) (servers, services []map[string]json.RawMessage) {
 	var root, dns dnsObject
 	if json.Unmarshal(config, &root) != nil {
 		return
@@ -28,7 +28,7 @@ func dnsTransportSections(config []byte) (servers, services []dnsObject) {
 // DNSSelectedTransportFindings validates portable configuration identities.
 // Host observations belong to DNSRuntimeFindings, not subscription templates.
 func DNSSelectedTransportFindings(config []byte) []diagnostics.Finding {
-	servers, services := dnsTransportSections(config)
+	servers, services := DNSTransportSections(config)
 	var root dnsObject
 	_ = json.Unmarshal(config, &root)
 	_, completeServices := root["services"]
@@ -132,13 +132,26 @@ func validMDNSInterfaces(names []string) bool {
 	return true
 }
 
+// DNSCapability is the admission outcome supplied by the host's capability owner.
+type DNSCapability struct {
+	Available bool
+	Reason    string
+}
+
+// DNSRuntimeEnvironment is a snapshot of the host facts used by DNS admission.
+type DNSRuntimeEnvironment struct {
+	MDNS                DNSCapability
+	ResolvedDNS         DNSCapability
+	ResolvedService     DNSCapability
+	MulticastInterfaces []string
+}
+
 // DNSRuntimeFindings checks the selected server runtime against an injected
 // observation. It neither opens multicast sockets nor claims a D-Bus name.
-func DNSRuntimeFindings(config []byte, environment entitycapabilities.Environment) []diagnostics.Finding {
-	servers, services := dnsTransportSections(config)
+func DNSRuntimeFindings(config []byte, environment DNSRuntimeEnvironment) []diagnostics.Finding {
+	servers, services := DNSTransportSections(config)
 	var findings []diagnostics.Finding
-	check := func(category, kind, path string) {
-		fact := entitycapabilities.ResolveWithEnvironment(category, kind, environment)
+	check := func(path string, fact DNSCapability) {
 		if !fact.Available {
 			findings = append(findings, dnsFailure(path, fact.Reason, "This DNS capability is unavailable for the current build or observed environment. Inspect capability diagnostics and choose an available configuration.", diagnostics.ManualRequired))
 		}
@@ -146,15 +159,18 @@ func DNSRuntimeFindings(config []byte, environment entitycapabilities.Environmen
 	for i, server := range servers {
 		kind := dnsString(server, "type")
 		path := fmt.Sprintf("dns.servers[%d]", i)
-		if kind == "mdns" || kind == "resolved" {
-			check("dns", kind, path)
+		switch kind {
+		case "mdns":
+			check(path, environment.MDNS)
+		case "resolved":
+			check(path, environment.ResolvedDNS)
 		}
 		if kind == "mdns" {
 			var decoded option.DNSServerOptions
 			// Portable validation already diagnoses malformed interface fields.
 			if decoded.UnmarshalJSONContext(registry.Context(context.Background()), dnsJSON(server)) == nil {
 				for _, name := range decoded.Options.(*option.MDNSDNSServerOptions).Interface {
-					if !slices.Contains(environment.MulticastNames(), name) {
+					if !slices.Contains(environment.MulticastInterfaces, name) {
 						findings = append(findings, dnsFailure(path+".interface", "dns_mdns_interface_unavailable", "Every explicitly selected interface must be observed up, multicast capable, non-loopback and have a usable address.", diagnostics.ManualRequired))
 						break
 					}
@@ -164,21 +180,14 @@ func DNSRuntimeFindings(config []byte, environment entitycapabilities.Environmen
 	}
 	for i, service := range services {
 		if dnsString(service, "type") == "resolved" {
-			check("services", "resolved", fmt.Sprintf("services[%d]", i))
+			check(fmt.Sprintf("services[%d]", i), environment.ResolvedService)
 		}
 	}
 	return findings
 }
 
-func CurrentDNSRuntimeFindings(config []byte) []diagnostics.Finding {
-	if HasSelectedDNSTransport(config) {
-		return DNSRuntimeFindings(config, entitycapabilities.ObserveEnvironment())
-	}
-	return nil
-}
-
 func HasNativeDNSTransport(config []byte) bool {
-	servers, _ := dnsTransportSections(config)
+	servers, _ := DNSTransportSections(config)
 	for _, server := range servers {
 		if kind := dnsString(server, "type"); kind == "sdns" || kind == "fallback" || nativeVPNEndpointType(kind) != "" {
 			return true
@@ -188,7 +197,7 @@ func HasNativeDNSTransport(config []byte) bool {
 }
 
 func HasSelectedDNSTransport(config []byte) bool {
-	servers, services := dnsTransportSections(config)
+	servers, services := DNSTransportSections(config)
 	for _, section := range [][]dnsObject{servers, services} {
 		for _, row := range section {
 			if kind := dnsString(row, "type"); kind == "mdns" || kind == "resolved" || kind == "sdns" || kind == "fallback" || nativeVPNEndpointType(kind) != "" {
