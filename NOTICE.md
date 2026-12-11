@@ -23,3 +23,9 @@ test inputs include the filtered history of the corresponding public
 The imported trees and their `Original-Commit` links are preserved as Git
 ancestry; Panel authorization, credentials delivery and release pins remain
 with their own composition and policy owners.
+
+Local configuration document and runtime section composition, listener and
+routing defaults validation, and rule-set tags derive from the
+[Product configuration sources](https://github.com/AviaryDevs/solovey-ui/tree/808c20303149d8ce8ccdff4700b228ee7b40bbef/internal/singbox/config).
+The filtered ancestry retains source authorship and `Original-Commit` links;
+the relocation commit records the unmodified blobs before package adaptation.
