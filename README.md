@@ -9,6 +9,9 @@ upgrades. It does not write the original configuration or approve a candidate.
 `config/baseconfig` validates and assembles native configuration sections from
 caller-supplied data. Panel SQL, transactions and managed asset acquisition stay
 with the composer; the shared library does not depend on those adapters.
+`core/entityapply` applies persisted local changes in dependency order through
+a consumer-supplied row resolver. The composer retains transactions, publication,
+and recovery.
 
 `core/runtime` composes a single embedded provider, owns its generation,
 applies local managed objects, and releases resources on failed start or stop.
