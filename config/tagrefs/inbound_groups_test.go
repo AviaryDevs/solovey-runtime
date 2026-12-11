@@ -3,14 +3,12 @@ package tagrefs
 import (
 	"encoding/json"
 	"testing"
-
-	"github.com/AviaryDevs/solovey-backend/storage/model"
 )
 
 func TestProjectedInboundGroupsRetainEagerCanonicalReferences(t *testing.T) {
-	rows := ProjectionRows{Inbounds: []model.Inbound{
-		{Id: 1, Type: "bond", Tag: "bundle", Options: json.RawMessage(`{"inbounds":["member"]}`)},
-		{Id: 2, Type: "core-failover", Tag: "reconnect", Options: json.RawMessage(`{"inbounds":["other"]}`)},
+	rows := ProjectionRows{Inbounds: []Entity{
+		{ID: 1, Type: "bond", Tag: "bundle", Options: json.RawMessage(`{"inbounds":["member"]}`)},
+		{ID: 2, Type: "core-failover", Tag: "reconnect", Options: json.RawMessage(`{"inbounds":["other"]}`)},
 	}}
 	refs, err := ProjectedReferences(nil, rows, "inbounds", "member")
 	if err != nil || len(refs) != 1 {
@@ -26,8 +24,8 @@ func TestProjectedInboundGroupsRetainEagerCanonicalReferences(t *testing.T) {
 }
 
 func TestMalformedGroupCannotHideItsReferences(t *testing.T) {
-	rows := []model.Inbound{{Type: "bond", Tag: "broken", Options: json.RawMessage(`{"inbounds":["member",null]}`)}}
-	if _, err := inboundGroupReferences(rows, "member"); err == nil {
+	rows := []Entity{{Type: "bond", Tag: "broken", Options: json.RawMessage(`{"inbounds":["member",null]}`)}}
+	if _, err := ScanInboundGroups(rows, "member"); err == nil {
 		t.Fatal("malformed group silently lost reference protection")
 	}
 }

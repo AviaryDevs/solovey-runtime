@@ -3,16 +3,16 @@ package tagrefs
 import (
 	"fmt"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	outboundcomposition "github.com/AviaryDevs/solovey-ui/internal/entities/outbounds/composition"
+	hostoutbounds "github.com/AviaryDevs/solovey-host/outbounds"
+	"github.com/AviaryDevs/solovey-runtime/config/groupcomposition"
 )
 
 // ValidateNativeOutboundGroups checks references reachable from native groups
 // using the same interpretation which protects rename/delete and eager reload.
 // Candidate strings are filtered through the existing reference scanner so
 // semantic policy values cannot accidentally become dependency edges.
-func ValidateNativeOutboundGroups(rows []model.Outbound) error {
-	byTag := make(map[string]model.Outbound, len(rows))
+func ValidateNativeOutboundGroups(rows []Entity) error {
+	byTag := make(map[string]Entity, len(rows))
 	for _, row := range rows {
 		byTag[row.Tag] = row
 	}
@@ -32,8 +32,8 @@ func ValidateNativeOutboundGroups(rows []model.Outbound) error {
 		row := byTag[tag]
 		opts := optionsMapOf(row.Options)
 		candidates := make(map[string]bool)
-		if outboundcomposition.IsLimiter(row.Type) {
-			references, err := outboundcomposition.LimiterReferences(row.Options)
+		if hostoutbounds.IsLimiter(row.Type) {
+			references, err := hostoutbounds.LimiterReferences(row.Options)
 			if err != nil {
 				return err
 			}
@@ -53,7 +53,7 @@ func ValidateNativeOutboundGroups(rows []model.Outbound) error {
 				}
 			}
 		}
-		members, err := outboundcomposition.Members(row.Type, row.Options)
+		members, err := groupcomposition.OutboundMembers(row.Type, row.Options)
 		if err != nil {
 			return err
 		}
@@ -61,7 +61,7 @@ func ValidateNativeOutboundGroups(rows []model.Outbound) error {
 			candidates[member.Outbound] = true
 		}
 		for target := range candidates {
-			if _, exists := byTag[target]; !exists || len(scanOutboundRowsForTag([]model.Outbound{row}, target, 0)) == 0 {
+			if _, exists := byTag[target]; !exists || len(ScanOutboundReferences([]Entity{row}, target, 0)) == 0 {
 				continue
 			}
 			if err := visit(target, depth+1); err != nil {
@@ -72,7 +72,7 @@ func ValidateNativeOutboundGroups(rows []model.Outbound) error {
 		return nil
 	}
 	for _, row := range rows {
-		if outboundcomposition.IsGroup(row.Type) || outboundcomposition.IsLimiter(row.Type) {
+		if groupcomposition.IsGroup(row.Type) || hostoutbounds.IsLimiter(row.Type) {
 			if err := visit(row.Tag, 0); err != nil {
 				return err
 			}

@@ -34,7 +34,7 @@ func TestScanConfigBlobForOutboundTagCoversAllReferenceSites(t *testing.T) {
 		}
 	}`)
 
-	refs, err := scanConfigBlobForOutboundTag(blob, "proxy-a")
+	refs, err := ScanBaseOutboundReferences(blob, "proxy-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,17 +74,17 @@ func TestScanConfigBlobForOutboundTagCoversAllReferenceSites(t *testing.T) {
 }
 
 func TestScanConfigBlobForOutboundTagEdgeCases(t *testing.T) {
-	if refs, err := scanConfigBlobForOutboundTag(nil, "x"); err != nil || len(refs) != 0 {
+	if refs, err := ScanBaseOutboundReferences(nil, "x"); err != nil || len(refs) != 0 {
 		t.Fatalf("missing blob must yield no refs, got %+v / %v", refs, err)
 	}
-	if refs, err := scanConfigBlobForOutboundTag([]byte(`{"dns":{}}`), "x"); err != nil || len(refs) != 0 {
+	if refs, err := ScanBaseOutboundReferences([]byte(`{"dns":{}}`), "x"); err != nil || len(refs) != 0 {
 		t.Fatalf("unreferenced tag must yield no refs, got %+v / %v", refs, err)
 	}
-	if _, err := scanConfigBlobForOutboundTag([]byte(`{"dns":`), "x"); err == nil {
+	if _, err := ScanBaseOutboundReferences([]byte(`{"dns":`), "x"); err == nil {
 		t.Fatal("malformed blob must be reported as an error")
 	}
 
-	refs, err := scanConfigBlobForOutboundTag([]byte(`{"dns":{"servers":[{"address":"1.1.1.1","detour":"x"}]}}`), "x")
+	refs, err := ScanBaseOutboundReferences([]byte(`{"dns":{"servers":[{"address":"1.1.1.1","detour":"x"}]}}`), "x")
 	if err != nil {
 		t.Fatal(err)
 	}

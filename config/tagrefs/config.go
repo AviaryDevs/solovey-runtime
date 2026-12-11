@@ -3,11 +3,9 @@ package tagrefs
 import (
 	"encoding/json"
 	"fmt"
-
-	"github.com/AviaryDevs/solovey-ui/util/common"
 )
 
-func scanConfigBlobForOutboundTag(blob []byte, tag string) ([]TagReference, error) {
+func ScanBaseOutboundReferences(blob []byte, tag string) ([]TagReference, error) {
 	if len(blob) == 0 {
 		return nil, nil
 	}
@@ -32,7 +30,7 @@ func scanConfigBlobForOutboundTag(blob []byte, tag string) ([]TagReference, erro
 		} `json:"experimental"`
 	}
 	if err := json.Unmarshal(blob, &config); err != nil {
-		return nil, common.NewError("config blob is malformed, cannot resolve tag references: ", err.Error())
+		return nil, fmt.Errorf("config blob is malformed, cannot resolve tag references:  %s", err)
 	}
 
 	var refs []TagReference

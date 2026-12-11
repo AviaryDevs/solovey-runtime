@@ -2,17 +2,16 @@ package tagrefs
 
 import (
 	"encoding/json"
-	"github.com/AviaryDevs/solovey-runtime/core/registry"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
+	"github.com/AviaryDevs/solovey-runtime/core/registry"
 )
 
 func TestProjectedDNSReferencesIgnoreOnlyUnavailableHistory(t *testing.T) {
 	base := []byte(`{"dns":{"servers":[{"type":"openconnect","tag":"vpn-dns","endpoint":"vpn"}]}}`)
-	refs, err := projectedBaseReferences(base, "endpoints", "vpn")
+	refs, err := ScanBaseReferences(base, "endpoints", "vpn")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,14 +25,14 @@ func TestProjectedDNSReferencesIgnoreOnlyUnavailableHistory(t *testing.T) {
 }
 
 func TestScanServiceRowsForInboundTag(t *testing.T) {
-	rows := []model.Service{
-		{Id: 1, Type: "ssm-api", Tag: "ssm", Options: json.RawMessage(`{"servers":{"/main":"ss-in","/extra":"other-in"}}`)},
-		{Id: 2, Type: "ssm-api", Tag: "ssm-other", Options: json.RawMessage(`{"servers":{"/x":"unrelated"}}`)},
-		{Id: 3, Type: "derp", Tag: "derp", Options: json.RawMessage(`{"servers":{"/y":"ss-in"}}`)},
-		{Id: 4, Type: "ssm-api", Tag: "broken", Options: json.RawMessage(`{"servers":"not-a-map"`)},
+	rows := []Entity{
+		{ID: 1, Type: "ssm-api", Tag: "ssm", Options: json.RawMessage(`{"servers":{"/main":"ss-in","/extra":"other-in"}}`)},
+		{ID: 2, Type: "ssm-api", Tag: "ssm-other", Options: json.RawMessage(`{"servers":{"/x":"unrelated"}}`)},
+		{ID: 3, Type: "derp", Tag: "derp", Options: json.RawMessage(`{"servers":{"/y":"ss-in"}}`)},
+		{ID: 4, Type: "ssm-api", Tag: "broken", Options: json.RawMessage(`{"servers":"not-a-map"`)},
 	}
 
-	refs := scanServiceRowsForInboundTag(rows, "ss-in")
+	refs := ScanServiceInboundReferences(rows, "ss-in")
 	if len(refs) != 1 {
 		t.Fatalf("refs = %+v, want exactly one match", refs)
 	}
@@ -45,19 +44,19 @@ func TestScanServiceRowsForInboundTag(t *testing.T) {
 		t.Fatalf("locator = %q, want %q", refs[0].Locator, wantLocator)
 	}
 
-	if got := scanServiceRowsForInboundTag(rows, "missing"); len(got) != 0 {
+	if got := ScanServiceInboundReferences(rows, "missing"); len(got) != 0 {
 		t.Fatalf("unreferenced tag produced refs: %+v", got)
 	}
 }
 
 func TestSsmServiceIdsReferencingInbound(t *testing.T) {
-	rows := []model.Service{
-		{Id: 7, Type: "ssm-api", Tag: "a", Options: json.RawMessage(`{"servers":{"/1":"ss-in","/2":"ss-in"}}`)},
-		{Id: 8, Type: "ssm-api", Tag: "b", Options: json.RawMessage(`{"servers":{"/3":"other"}}`)},
-		{Id: 9, Type: "ssm-api", Tag: "c", Options: json.RawMessage(`{"servers":{"/4":"ss-in"}}`)},
+	rows := []Entity{
+		{ID: 7, Type: "ssm-api", Tag: "a", Options: json.RawMessage(`{"servers":{"/1":"ss-in","/2":"ss-in"}}`)},
+		{ID: 8, Type: "ssm-api", Tag: "b", Options: json.RawMessage(`{"servers":{"/3":"other"}}`)},
+		{ID: 9, Type: "ssm-api", Tag: "c", Options: json.RawMessage(`{"servers":{"/4":"ss-in"}}`)},
 	}
 
-	ids := ssmServiceIdsReferencingInbound(rows, "ss-in")
+	ids := SSMBindings(rows, "ss-in")
 	if !reflect.DeepEqual(ids, []uint{7, 9}) {
 		t.Fatalf("ids = %v, want [7 9] (each service once)", ids)
 	}
@@ -82,16 +81,16 @@ func TestFormatTagReferenceErrorEnumeratesAndHints(t *testing.T) {
 }
 
 func TestScanOutboundRowsForTag(t *testing.T) {
-	rows := []model.Outbound{
-		{Id: 1, Type: "socks", Tag: "relay", Options: json.RawMessage(`{"server":"127.0.0.1","detour":"proxy-a"}`)},
-		{Id: 2, Type: "selector", Tag: "auto", Options: json.RawMessage(`{"outbounds":["proxy-a","direct"],"default":"proxy-a"}`)},
-		{Id: 3, Type: "urltest", Tag: "fastest", Options: json.RawMessage(`{"outbounds":["direct"]}`)},
-		{Id: 4, Type: "socks", Tag: "self", Options: json.RawMessage(`{"detour":"proxy-a"}`)},
-		{Id: 5, Type: "socks", Tag: "broken", Options: json.RawMessage(`{"detour":`)},
-		{Id: 6, Type: "failover", Tag: "resilient", Options: json.RawMessage(`{"outbounds":["proxy-a","direct"],"failover":{"interval":"30s"}}`)},
+	rows := []Entity{
+		{ID: 1, Type: "socks", Tag: "relay", Options: json.RawMessage(`{"server":"127.0.0.1","detour":"proxy-a"}`)},
+		{ID: 2, Type: "selector", Tag: "auto", Options: json.RawMessage(`{"outbounds":["proxy-a","direct"],"default":"proxy-a"}`)},
+		{ID: 3, Type: "urltest", Tag: "fastest", Options: json.RawMessage(`{"outbounds":["direct"]}`)},
+		{ID: 4, Type: "socks", Tag: "self", Options: json.RawMessage(`{"detour":"proxy-a"}`)},
+		{ID: 5, Type: "socks", Tag: "broken", Options: json.RawMessage(`{"detour":`)},
+		{ID: 6, Type: "failover", Tag: "resilient", Options: json.RawMessage(`{"outbounds":["proxy-a","direct"],"failover":{"interval":"30s"}}`)},
 	}
 
-	refs := scanOutboundRowsForTag(rows, "proxy-a", 4)
+	refs := ScanOutboundReferences(rows, "proxy-a", 4)
 	wantLocators := map[string]bool{
 		`outbound "relay" (detour)`:             false,
 		`selector "auto" (outbounds list)`:      false,
@@ -115,17 +114,17 @@ func TestScanOutboundRowsForTag(t *testing.T) {
 }
 
 func TestScanEndpointAndServiceRowsForOutboundDetour(t *testing.T) {
-	endpointRefs := scanEndpointRowsForTag([]model.Endpoint{
-		{Id: 1, Type: "wireguard", Tag: "wg0", Options: json.RawMessage(`{"detour":"proxy-a"}`)},
-		{Id: 2, Type: "wireguard", Tag: "wg-self", Options: json.RawMessage(`{"detour":"proxy-a"}`)},
+	endpointRefs := ScanEndpointReferences([]Entity{
+		{ID: 1, Type: "wireguard", Tag: "wg0", Options: json.RawMessage(`{"detour":"proxy-a"}`)},
+		{ID: 2, Type: "wireguard", Tag: "wg-self", Options: json.RawMessage(`{"detour":"proxy-a"}`)},
 	}, "proxy-a", 2)
 	if len(endpointRefs) != 1 || endpointRefs[0].Locator != `endpoint "wg0" (detour)` {
 		t.Fatalf("endpoint refs = %+v, want only wg0", endpointRefs)
 	}
 
-	serviceRefs := scanServiceRowsForOutboundDetour([]model.Service{
-		{Id: 1, Type: "resolved", Tag: "resolved-svc", Options: json.RawMessage(`{"detour":"proxy-a"}`)},
-		{Id: 2, Type: "ssm-api", Tag: "ssm", Options: json.RawMessage(`{"servers":{"/m":"ss-in"}}`)},
+	serviceRefs := ScanServiceOutboundReferences([]Entity{
+		{ID: 1, Type: "resolved", Tag: "resolved-svc", Options: json.RawMessage(`{"detour":"proxy-a"}`)},
+		{ID: 2, Type: "ssm-api", Tag: "ssm", Options: json.RawMessage(`{"servers":{"/m":"ss-in"}}`)},
 	}, "proxy-a")
 	if len(serviceRefs) != 1 || serviceRefs[0].Locator != `resolved service "resolved-svc" (detour)` {
 		t.Fatalf("service refs = %+v, want only resolved-svc", serviceRefs)

@@ -4,12 +4,20 @@ import (
 	"encoding/json"
 	"fmt"
 
-	entitytypes "github.com/AviaryDevs/solovey-backend/entityidentity"
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	outboundcomposition "github.com/AviaryDevs/solovey-ui/internal/entities/outbounds/composition"
+	hostoutbounds "github.com/AviaryDevs/solovey-host/outbounds"
+	"github.com/AviaryDevs/solovey-runtime/config/groupcomposition"
 )
 
-func ssmServersOf(row model.Service) map[string]string {
+// Entity contains the desired configuration fields used to resolve references.
+// ID is an optional caller-assigned identity for row exclusion and cascade selection.
+type Entity struct {
+	ID      uint
+	Type    string
+	Tag     string
+	Options json.RawMessage
+}
+
+func ssmServersOf(row Entity) map[string]string {
 	if row.Type != "ssm-api" || len(row.Options) == 0 {
 		return nil
 	}
@@ -22,7 +30,7 @@ func ssmServersOf(row model.Service) map[string]string {
 	return opts.Servers
 }
 
-func scanServiceRowsForInboundTag(rows []model.Service, tag string) []TagReference {
+func ScanServiceInboundReferences(rows []Entity, tag string) []TagReference {
 	var refs []TagReference
 	for _, row := range rows {
 		for path, inboundTag := range ssmServersOf(row) {
@@ -37,12 +45,13 @@ func scanServiceRowsForInboundTag(rows []model.Service, tag string) []TagReferen
 	return refs
 }
 
-func ssmServiceIdsReferencingInbound(rows []model.Service, tag string) []uint {
+// SSMBindings returns each matching service identity once, in input order.
+func SSMBindings(rows []Entity, tag string) []uint {
 	var ids []uint
 	for _, row := range rows {
 		for _, inboundTag := range ssmServersOf(row) {
 			if inboundTag == tag {
-				ids = append(ids, row.Id)
+				ids = append(ids, row.ID)
 				break
 			}
 		}
@@ -61,18 +70,18 @@ func optionsMapOf(options json.RawMessage) map[string]any {
 	return opts
 }
 
-func scanOutboundRowsForTag(rows []model.Outbound, tag string, excludeID uint) []TagReference {
+func ScanOutboundReferences(rows []Entity, tag string, excludeID uint) []TagReference {
 	var refs []TagReference
 	for _, row := range rows {
-		if excludeID != 0 && row.Id == excludeID {
+		if excludeID != 0 && row.ID == excludeID {
 			continue
 		}
 		opts := optionsMapOf(row.Options)
 		if opts == nil {
 			continue
 		}
-		if outboundcomposition.IsLimiter(row.Type) {
-			nested, _ := scanConfigBlobForOutboundTag(row.Options, tag)
+		if hostoutbounds.IsLimiter(row.Type) {
+			nested, _ := ScanBaseOutboundReferences(row.Options, tag)
 			for _, ref := range nested {
 				// The limiter captures its final adapter when it starts.
 				if ref.Kind == "route final" {
@@ -83,8 +92,8 @@ func scanOutboundRowsForTag(rows []model.Outbound, tag string, excludeID uint) [
 				refs = append(refs, ref)
 			}
 		}
-		if outboundcomposition.IsGroup(row.Type) {
-			members, err := outboundcomposition.Members(row.Type, row.Options)
+		if groupcomposition.IsGroup(row.Type) {
+			members, err := groupcomposition.OutboundMembers(row.Type, row.Options)
 			if err == nil {
 				for _, member := range members {
 					if member.Outbound == tag {
@@ -106,7 +115,7 @@ func scanOutboundRowsForTag(rows []model.Outbound, tag string, excludeID uint) [
 		if detour := masqueProfileDetour(row.Type, opts); detour != "" && detour == tag {
 			refs = append(refs, TagReference{Kind: "MASQUE profile detour", Locator: fmt.Sprintf("outbound %q (profile.detour)", row.Tag)})
 		}
-		if row.Type != "selector" && row.Type != "urltest" && row.Type != entitytypes.Failover {
+		if row.Type != "selector" && row.Type != "urltest" && row.Type != "failover" {
 			continue
 		}
 		if members, _ := opts["outbounds"].([]any); containsTag(members, tag) {
@@ -115,7 +124,7 @@ func scanOutboundRowsForTag(rows []model.Outbound, tag string, excludeID uint) [
 				Locator: fmt.Sprintf("%s %q (outbounds list)", row.Type, row.Tag),
 			})
 		}
-		if row.Type == entitytypes.Failover {
+		if row.Type == "failover" {
 			if final, _ := opts["final"].(string); final == tag && final != "direct" && final != "reject" {
 				refs = append(refs, TagReference{Kind: "group final", Locator: fmt.Sprintf("%s %q (final)", row.Type, row.Tag)})
 			}
@@ -139,10 +148,10 @@ func containsTag(members []any, tag string) bool {
 	return false
 }
 
-func scanEndpointRowsForTag(rows []model.Endpoint, tag string, excludeID uint) []TagReference {
+func ScanEndpointReferences(rows []Entity, tag string, excludeID uint) []TagReference {
 	var refs []TagReference
 	for _, row := range rows {
-		if excludeID != 0 && row.Id == excludeID {
+		if excludeID != 0 && row.ID == excludeID {
 			continue
 		}
 		opts := optionsMapOf(row.Options)
@@ -156,7 +165,7 @@ func scanEndpointRowsForTag(rows []model.Endpoint, tag string, excludeID uint) [
 	return refs
 }
 
-func scanServiceRowsForOutboundDetour(rows []model.Service, tag string) []TagReference {
+func ScanServiceOutboundReferences(rows []Entity, tag string) []TagReference {
 	var refs []TagReference
 	for _, row := range rows {
 		opts := optionsMapOf(row.Options)

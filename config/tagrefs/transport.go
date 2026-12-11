@@ -3,7 +3,6 @@ package tagrefs
 import (
 	"fmt"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
 )
 
@@ -28,8 +27,8 @@ func masqueProfileDetour(kind string, options map[string]any) string {
 
 // Split downloads and MASQUE profile registration borrow the existing
 // outbound/endpoint namespace. The reference scanner owns dependency edges.
-func ValidateTransportReferences(rows []model.Outbound, endpoints []model.Endpoint) error {
-	byTag := make(map[string]model.Outbound, len(rows)+len(endpoints))
+func ValidateTransportReferences(rows []Entity, endpoints []Entity) error {
+	byTag := make(map[string]Entity, len(rows)+len(endpoints))
 	endpointTags := make(map[string]bool, len(endpoints))
 	type detourReference struct{ tag, path, target string }
 	var roots []detourReference
@@ -49,7 +48,7 @@ func ValidateTransportReferences(rows []model.Outbound, endpoints []model.Endpoi
 		return nil
 	}
 	for _, row := range endpoints {
-		byTag[row.Tag] = model.Outbound{Type: row.Type, Tag: row.Tag, Options: row.Options}
+		byTag[row.Tag] = Entity{Type: row.Type, Tag: row.Tag, Options: row.Options}
 		endpointTags[row.Tag] = true
 	}
 	for _, root := range roots {
@@ -92,9 +91,9 @@ func ValidateTransportReferences(rows []model.Outbound, endpoints []model.Endpoi
 		for target := range candidates {
 			var refs []TagReference
 			if endpointTags[tag] {
-				refs = scanEndpointRowsForTag([]model.Endpoint{{Type: row.Type, Tag: tag, Options: row.Options}}, target, 0)
+				refs = ScanEndpointReferences([]Entity{row}, target, 0)
 			} else {
-				refs = scanOutboundRowsForTag([]model.Outbound{row}, target, 0)
+				refs = ScanOutboundReferences([]Entity{row}, target, 0)
 			}
 			if len(refs) != 0 {
 				if err := visit(target, depth+1); err != nil {

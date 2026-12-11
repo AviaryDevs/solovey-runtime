@@ -3,14 +3,13 @@ package tagrefs
 import (
 	"fmt"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/inbounds/composition"
+	"github.com/AviaryDevs/solovey-runtime/config/groupcomposition"
 )
 
-func inboundGroupReferences(rows []model.Inbound, tag string) ([]TagReference, error) {
+func ScanInboundGroups(rows []Entity, tag string) ([]TagReference, error) {
 	var refs []TagReference
 	for _, row := range rows {
-		members, err := composition.Members(row.Type, row.Options)
+		members, err := groupcomposition.InboundMembers(row.Type, row.Options)
 		if err != nil {
 			return nil, err
 		}

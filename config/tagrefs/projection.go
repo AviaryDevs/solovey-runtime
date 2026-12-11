@@ -4,34 +4,33 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
 )
 
 // ProjectionRows contains only objects selected by the entity owner. Omitted
 // historical objects cannot create references that exist only in storage.
 type ProjectionRows struct {
-	Inbounds  []model.Inbound
-	Outbounds []model.Outbound
-	Endpoints []model.Endpoint
-	Services  []model.Service
+	Inbounds  []Entity
+	Outbounds []Entity
+	Endpoints []Entity
+	Services  []Entity
 }
 
 func ProjectedReferences(base []byte, rows ProjectionRows, category, tag string) ([]TagReference, error) {
 	var refs []TagReference
 	switch category {
 	case "outbounds", "endpoints":
-		refs = append(refs, scanOutboundRowsForTag(rows.Outbounds, tag, 0)...)
-		refs = append(refs, scanEndpointRowsForTag(rows.Endpoints, tag, 0)...)
-		refs = append(refs, scanServiceRowsForOutboundDetour(rows.Services, tag)...)
-		baseRefs, err := scanConfigBlobForOutboundTag(base, tag)
+		refs = append(refs, ScanOutboundReferences(rows.Outbounds, tag, 0)...)
+		refs = append(refs, ScanEndpointReferences(rows.Endpoints, tag, 0)...)
+		refs = append(refs, ScanServiceOutboundReferences(rows.Services, tag)...)
+		baseRefs, err := ScanBaseOutboundReferences(base, tag)
 		if err != nil {
 			return nil, err
 		}
 		refs = append(refs, baseRefs...)
 	case "inbounds":
-		refs = append(refs, scanServiceRowsForInboundTag(rows.Services, tag)...)
-		groups, err := inboundGroupReferences(rows.Inbounds, tag)
+		refs = append(refs, ScanServiceInboundReferences(rows.Services, tag)...)
+		groups, err := ScanInboundGroups(rows.Inbounds, tag)
 		if err != nil {
 			return nil, err
 		}
@@ -42,19 +41,19 @@ func ProjectedReferences(base []byte, rows ProjectionRows, category, tag string)
 			}
 		}
 	}
-	extra, err := projectedBaseReferences(base, category, tag)
+	extra, err := ScanBaseReferences(base, category, tag)
 	if err != nil {
 		return nil, err
 	}
 	refs = append(refs, extra...)
 	if category == "endpoints" {
-		refs = append(refs, endpointServiceReferences(rows.Services, tag)...)
-		refs = forEndpoint(refs)
+		refs = append(refs, ScanServiceEndpointReferences(rows.Services, tag)...)
+		refs = MarkEndpointReferences(refs)
 	}
 	return refs, nil
 }
 
-func endpointServiceReferences(rows []model.Service, tag string) []TagReference {
+func ScanServiceEndpointReferences(rows []Entity, tag string) []TagReference {
 	var refs []TagReference
 	for _, row := range rows {
 		if row.Type == "derp" && listHasTag(optionsMapOf(row.Options)["verify_client_endpoint"], tag) {
@@ -64,7 +63,9 @@ func endpointServiceReferences(rows []model.Service, tag string) []TagReference 
 	return refs
 }
 
-func projectedBaseReferences(base []byte, category, tag string) ([]TagReference, error) {
+// ScanBaseReferences inspects DNS consumers and nested inbound selectors.
+// It ignores historical DNS kinds unavailable in the selected provider.
+func ScanBaseReferences(base []byte, category, tag string) ([]TagReference, error) {
 	if len(base) == 0 {
 		return nil, nil
 	}
