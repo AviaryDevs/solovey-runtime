@@ -8,33 +8,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AviaryDevs/solovey-runtime/config/baseconfig"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 	"github.com/AviaryDevs/solovey-runtime/config/rulepolicy"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 )
-
-// RuleSetTags preserves the official scalar-or-list identity. Multiple tags
-// represent templated instances; callers must not split the desired record.
-func RuleSetTags(raw json.RawMessage) ([]string, error) {
-	var scalar string
-	if json.Unmarshal(raw, &scalar) == nil {
-		if scalar == "" {
-			return nil, fmt.Errorf("empty rule-set tag")
-		}
-		return []string{scalar}, nil
-	}
-	var tags []string
-	if json.Unmarshal(raw, &tags) != nil || len(tags) == 0 {
-		return nil, fmt.Errorf("rule-set tags must be a nonempty string or list")
-	}
-	for _, tag := range tags {
-		if tag == "" {
-			return nil, fmt.Errorf("empty rule-set tag")
-		}
-	}
-	return tags, nil
-}
 
 // ManagedRuleSet identifies the local policy asset admitted by a composer.
 // A zero value reserves no tag or filesystem path.
@@ -85,7 +64,7 @@ func RuleSetFindings(config []byte, historical bool, managed ManagedRuleSet) []d
 			findings = append(findings, ruleSetFailure(path, "ruleset_schema_invalid", "Rule sets must be objects."))
 			continue
 		}
-		tags, err := RuleSetTags(set["tag"])
+		tags, err := baseconfig.RuleSetTags(set["tag"])
 		if err != nil {
 			findings = append(findings, ruleSetFailure(path+".tag", "ruleset_tag_invalid", "Use a nonempty tag or tag list."))
 			continue
@@ -166,7 +145,7 @@ func RuleSetFindings(config []byte, historical bool, managed ManagedRuleSet) []d
 				continue
 			}
 			if raw, present := rule["rule_set"]; present {
-				tags, err := RuleSetTags(raw)
+				tags, err := baseconfig.RuleSetTags(raw)
 				if err != nil {
 					findings = append(findings, ruleSetFailure(current.path+".rule_set", "ruleset_reference_invalid", "Select existing rule-set tags."))
 				} else {
