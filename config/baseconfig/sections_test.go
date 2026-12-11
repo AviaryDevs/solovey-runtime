@@ -2,6 +2,8 @@ package baseconfig
 
 import (
 	"encoding/json"
+	"errors"
+	"strconv"
 	"testing"
 )
 
@@ -70,5 +72,86 @@ func assertSectionTag(t *testing.T, config map[string]json.RawMessage, section s
 	}
 	if want {
 		t.Fatalf("%s did not contain %q: %s", section, tag, string(config[section]))
+	}
+}
+
+func TestMergeRuntimeConfigPreservesSerializedDocument(t *testing.T) {
+	const base = `{"services":[{"tag":"old"}],"future":{"raw":"<&>","number":1e+05},"route":{"final":"main"}}`
+	sections := RuntimeSections{
+		Inbounds:  json.RawMessage(`[ { "type": "fixture", "tag": "in<&>" } ]`),
+		Outbounds: []map[string]string{{"tag": "main", "type": "direct"}},
+		Services:  []json.RawMessage{},
+	}
+	want := `{
+  "endpoints": null,
+  "future": {
+    "raw": "\u003c\u0026\u003e",
+    "number": 1e+05
+  },
+  "inbounds": [
+    {
+      "type": "fixture",
+      "tag": "in\u003c\u0026\u003e"
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "main",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "final": "main"
+  },
+  "services": []
+}`
+	input := json.RawMessage(base)
+	got, err := MergeRuntimeConfig(input, sections)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("serialized configuration changed:\n got: %s\nwant: %s", got, want)
+	}
+	if string(input) != base {
+		t.Fatal("merge mutated the input document")
+	}
+}
+
+type marshaledSection func() ([]byte, error)
+
+func (m marshaledSection) MarshalJSON() ([]byte, error) { return m() }
+
+func TestMergeRuntimeConfigKeepsFirstSectionError(t *testing.T) {
+	want := errors.New("invalid outbound options")
+	var visits []string
+	section := func(name string, err error) marshaledSection {
+		return func() ([]byte, error) {
+			visits = append(visits, name)
+			return []byte("[]"), err
+		}
+	}
+	result, err := MergeRuntimeConfig(json.RawMessage(`{}`), RuntimeSections{
+		Inbounds:  section("inbounds", nil),
+		Outbounds: section("outbounds", want),
+		Services:  section("services", errors.New("invalid service options")),
+	})
+	if result != nil || !errors.Is(err, want) || len(visits) != 2 || visits[0] != "inbounds" || visits[1] != "outbounds" {
+		t.Fatalf("merge lost section error precedence: got %s, %v, visits %v", result, err, visits)
+	}
+}
+
+func BenchmarkMergeRuntimeConfig(b *testing.B) {
+	base := json.RawMessage(DefaultBaseConfig)
+	outbounds := make([]map[string]string, 64)
+	for i := range outbounds {
+		outbounds[i] = map[string]string{"tag": "out-" + strconv.Itoa(i), "type": "direct"}
+	}
+	sections := RuntimeSections{Outbounds: outbounds}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := MergeRuntimeConfig(base, sections); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
