@@ -1,62 +1,80 @@
-package apply
+// Package entityapply executes the ordered local Core effects of a saved change.
+package entityapply
 
-import "gorm.io/gorm"
+// Changes describes removals and reloads of previously persisted entities.
+// The consumer decides when the new persisted state is visible to its applier.
+type Changes struct {
+	Inbounds  ObjectChanges
+	Outbounds ObjectChanges
+	Endpoints ObjectChanges
+	Services  ObjectChanges
+}
 
+// ObjectChanges identifies the old live tags and the desired rows to reload.
+type ObjectChanges struct {
+	RemoveTags []string
+	ReloadIDs  []uint
+}
+
+// ObjectApplier resolves desired rows through the consumer's persistence adapter.
+// It performs live effects without exposing the underlying store to Runtime.
 type ObjectApplier interface {
 	RemoveOutbounds(tags []string) error
 	RemoveEndpoints(tags []string) error
 	RemoveInbounds(tags []string) error
 	RemoveServices(tags []string) error
-	RestartOutbounds(tx *gorm.DB, ids []uint) error
-	RestartEndpoints(tx *gorm.DB, ids []uint) error
-	RestartInbounds(tx *gorm.DB, ids []uint) error
-	RestartServices(tx *gorm.DB, ids []uint) error
+	RestartOutbounds(ids []uint) error
+	RestartEndpoints(ids []uint) error
+	RestartInbounds(ids []uint) error
+	RestartServices(ids []uint) error
 }
 
-func ExecuteObjectChanges(tx *gorm.DB, plan Plan, applier ObjectApplier) error {
+// ExecuteObjectChanges removes old objects before reloading any desired row.
+// It stops on the first error; rollback and recovery are owned by the caller.
+func ExecuteObjectChanges(plan Changes, applier ObjectApplier) error {
 	if err := executeObjectRemovals(plan, applier); err != nil {
 		return err
 	}
-	if outboundIDs := plan.OutboundIDs(); len(outboundIDs) > 0 {
-		if err := applier.RestartOutbounds(tx, outboundIDs); err != nil {
+	if outboundIDs := plan.Outbounds.ReloadIDs; len(outboundIDs) > 0 {
+		if err := applier.RestartOutbounds(outboundIDs); err != nil {
 			return err
 		}
 	}
-	if endpointIDs := plan.EndpointIDs(); len(endpointIDs) > 0 {
-		if err := applier.RestartEndpoints(tx, endpointIDs); err != nil {
+	if endpointIDs := plan.Endpoints.ReloadIDs; len(endpointIDs) > 0 {
+		if err := applier.RestartEndpoints(endpointIDs); err != nil {
 			return err
 		}
 	}
-	if inboundIDs := plan.InboundIDs(); len(inboundIDs) > 0 {
-		if err := applier.RestartInbounds(tx, inboundIDs); err != nil {
+	if inboundIDs := plan.Inbounds.ReloadIDs; len(inboundIDs) > 0 {
+		if err := applier.RestartInbounds(inboundIDs); err != nil {
 			return err
 		}
 	}
-	if serviceIDs := plan.ServiceIDs(); len(serviceIDs) > 0 {
-		if err := applier.RestartServices(tx, serviceIDs); err != nil {
+	if serviceIDs := plan.Services.ReloadIDs; len(serviceIDs) > 0 {
+		if err := applier.RestartServices(serviceIDs); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func executeObjectRemovals(plan Plan, applier ObjectApplier) error {
-	if removedOutboundTags := plan.RemovedOutboundTags(); len(removedOutboundTags) > 0 {
+func executeObjectRemovals(plan Changes, applier ObjectApplier) error {
+	if removedOutboundTags := plan.Outbounds.RemoveTags; len(removedOutboundTags) > 0 {
 		if err := applier.RemoveOutbounds(removedOutboundTags); err != nil {
 			return err
 		}
 	}
-	if removedEndpointTags := plan.RemovedEndpointTags(); len(removedEndpointTags) > 0 {
+	if removedEndpointTags := plan.Endpoints.RemoveTags; len(removedEndpointTags) > 0 {
 		if err := applier.RemoveEndpoints(removedEndpointTags); err != nil {
 			return err
 		}
 	}
-	if removedInboundTags := plan.RemovedInboundTags(); len(removedInboundTags) > 0 {
+	if removedInboundTags := plan.Inbounds.RemoveTags; len(removedInboundTags) > 0 {
 		if err := applier.RemoveInbounds(removedInboundTags); err != nil {
 			return err
 		}
 	}
-	if removedServiceTags := plan.RemovedServiceTags(); len(removedServiceTags) > 0 {
+	if removedServiceTags := plan.Services.RemoveTags; len(removedServiceTags) > 0 {
 		if err := applier.RemoveServices(removedServiceTags); err != nil {
 			return err
 		}

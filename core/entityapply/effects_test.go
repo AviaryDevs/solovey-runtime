@@ -1,4 +1,4 @@
-package apply
+package entityapply
 
 import (
 	"errors"
@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"gorm.io/gorm"
 )
 
 type recordingObjectApplier struct {
@@ -39,31 +37,32 @@ func (r *recordingObjectApplier) RemoveServices(tags []string) error {
 	return r.record("remove services:" + strings.Join(tags, ","))
 }
 
-func (r *recordingObjectApplier) RestartOutbounds(_ *gorm.DB, ids []uint) error {
+func (r *recordingObjectApplier) RestartOutbounds(ids []uint) error {
 	return r.record("restart outbounds:" + joinUint(ids))
 }
 
-func (r *recordingObjectApplier) RestartEndpoints(_ *gorm.DB, ids []uint) error {
+func (r *recordingObjectApplier) RestartEndpoints(ids []uint) error {
 	return r.record("restart endpoints:" + joinUint(ids))
 }
 
-func (r *recordingObjectApplier) RestartInbounds(_ *gorm.DB, ids []uint) error {
+func (r *recordingObjectApplier) RestartInbounds(ids []uint) error {
 	return r.record("restart inbounds:" + joinUint(ids))
 }
 
-func (r *recordingObjectApplier) RestartServices(_ *gorm.DB, ids []uint) error {
+func (r *recordingObjectApplier) RestartServices(ids []uint) error {
 	return r.record("restart services:" + joinUint(ids))
 }
 
 func TestExecuteObjectChangesRemovesBeforeRestarting(t *testing.T) {
-	plan := NewPlan("outbounds")
-	plan.MergeOutboundChange(&Change{ReloadIDs: []uint{11}, RemoveTags: []string{"old-out"}})
-	plan.MergeEndpointChange(&Change{ReloadIDs: []uint{22}, RemoveTags: []string{"old-endpoint"}})
-	plan.MergeInboundChange(&Change{ReloadIDs: []uint{33}, RemoveTags: []string{"old-in"}, CascadeServiceIDs: []uint{55}})
-	plan.MergeServiceChange(&Change{ReloadIDs: []uint{44}, RemoveTags: []string{"old-service"}})
+	plan := Changes{
+		Outbounds: ObjectChanges{ReloadIDs: []uint{11}, RemoveTags: []string{"old-out"}},
+		Endpoints: ObjectChanges{ReloadIDs: []uint{22}, RemoveTags: []string{"old-endpoint"}},
+		Inbounds:  ObjectChanges{ReloadIDs: []uint{33}, RemoveTags: []string{"old-in"}},
+		Services:  ObjectChanges{ReloadIDs: []uint{55, 44}, RemoveTags: []string{"old-service"}},
+	}
 
 	recorder := &recordingObjectApplier{}
-	if err := ExecuteObjectChanges(nil, plan, recorder); err != nil {
+	if err := ExecuteObjectChanges(plan, recorder); err != nil {
 		t.Fatalf("ExecuteObjectChanges returned error: %v", err)
 	}
 
@@ -83,12 +82,13 @@ func TestExecuteObjectChangesRemovesBeforeRestarting(t *testing.T) {
 }
 
 func TestExecuteObjectChangesStopsOnRemovalError(t *testing.T) {
-	plan := NewPlan("outbounds")
-	plan.MergeOutboundChange(&Change{ReloadIDs: []uint{11}, RemoveTags: []string{"old-out"}})
-	plan.MergeEndpointChange(&Change{ReloadIDs: []uint{22}, RemoveTags: []string{"old-endpoint"}})
+	plan := Changes{
+		Outbounds: ObjectChanges{ReloadIDs: []uint{11}, RemoveTags: []string{"old-out"}},
+		Endpoints: ObjectChanges{ReloadIDs: []uint{22}, RemoveTags: []string{"old-endpoint"}},
+	}
 
 	recorder := &recordingObjectApplier{fail: "remove endpoints:old-endpoint"}
-	if err := ExecuteObjectChanges(nil, plan, recorder); err == nil {
+	if err := ExecuteObjectChanges(plan, recorder); err == nil {
 		t.Fatal("ExecuteObjectChanges returned nil, want removal error")
 	}
 
@@ -98,6 +98,28 @@ func TestExecuteObjectChangesStopsOnRemovalError(t *testing.T) {
 	}
 	if !reflect.DeepEqual(recorder.calls, want) {
 		t.Fatalf("calls mismatch:\n got: %#v\nwant: %#v", recorder.calls, want)
+	}
+}
+
+func TestExecuteObjectChangesStopsOnReloadError(t *testing.T) {
+	plan := Changes{
+		Outbounds: ObjectChanges{RemoveTags: []string{"old-out"}},
+		Endpoints: ObjectChanges{ReloadIDs: []uint{22}},
+		Inbounds:  ObjectChanges{ReloadIDs: []uint{33}},
+	}
+	recorder := &recordingObjectApplier{fail: "restart endpoints:22"}
+	if err := ExecuteObjectChanges(plan, recorder); err == nil {
+		t.Fatal("ExecuteObjectChanges returned nil after failed reload")
+	}
+	want := []string{"remove outbounds:old-out", "restart endpoints:22"}
+	if !reflect.DeepEqual(recorder.calls, want) {
+		t.Fatalf("calls mismatch:\n got: %#v\nwant: %#v", recorder.calls, want)
+	}
+}
+
+func TestExecuteObjectChangesEmptyDoesNotUseApplier(t *testing.T) {
+	if err := ExecuteObjectChanges(Changes{}, nil); err != nil {
+		t.Fatalf("empty changes used an applier: %v", err)
 	}
 }
 

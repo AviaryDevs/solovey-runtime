@@ -29,3 +29,8 @@ routing defaults validation, and rule-set tags derive from the
 [Product configuration sources](https://github.com/AviaryDevs/solovey-ui/tree/808c20303149d8ce8ccdff4700b228ee7b40bbef/internal/singbox/config).
 The filtered ancestry retains source authorship and `Original-Commit` links;
 the relocation commit records the unmodified blobs before package adaptation.
+
+Ordered local entity application and its regression suite came from the
+[Product apply sources](https://github.com/AviaryDevs/solovey-ui/tree/808c20303149d8ce8ccdff4700b228ee7b40bbef/internal/singbox/apply).
+The import preserves original authorship and the source commit reference;
+the relocation is byte-identical and precedes the persistence adapter change.
