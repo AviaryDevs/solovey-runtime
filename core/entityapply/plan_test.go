@@ -1,4 +1,4 @@
-package apply
+package entityapply
 
 import (
 	"reflect"
@@ -6,28 +6,22 @@ import (
 )
 
 func TestPlanReturnsCopiedSlices(t *testing.T) {
-	plan := NewPlan("clients")
-	plan.IncludeObjects("inbounds")
+	var plan Plan
 	plan.RequireCoreRestart()
 	plan.MergeOutboundChange(&Change{
 		ReloadIDs:  []uint{1},
 		RemoveTags: []string{"old-out"},
 	})
 
-	objects := plan.Objects()
-	objects[0] = "mutated"
-	outboundIDs := plan.OutboundIDs()
+	outboundIDs := plan.Changes().Outbounds.ReloadIDs
 	outboundIDs[0] = 99
-	removed := plan.RemovedOutboundTags()
+	removed := plan.Changes().Outbounds.RemoveTags
 	removed[0] = "mutated"
 
-	if got := plan.Objects(); !reflect.DeepEqual(got, []string{"clients", "inbounds"}) {
-		t.Fatalf("plan objects were mutated through returned slice: %#v", got)
-	}
-	if got := plan.OutboundIDs(); !reflect.DeepEqual(got, []uint{1}) {
+	if got := plan.Changes().Outbounds.ReloadIDs; !reflect.DeepEqual(got, []uint{1}) {
 		t.Fatalf("outbound ids were mutated through returned slice: %#v", got)
 	}
-	if got := plan.RemovedOutboundTags(); !reflect.DeepEqual(got, []string{"old-out"}) {
+	if got := plan.Changes().Outbounds.RemoveTags; !reflect.DeepEqual(got, []string{"old-out"}) {
 		t.Fatalf("removed outbound tags were mutated through returned slice: %#v", got)
 	}
 	if !plan.RequiresCoreRestart() {
@@ -36,7 +30,7 @@ func TestPlanReturnsCopiedSlices(t *testing.T) {
 }
 
 func TestPlanMergesEntityCoreChanges(t *testing.T) {
-	plan := NewPlan("outbounds")
+	var plan Plan
 
 	plan.MergeOutboundChange(&Change{
 		ReloadIDs:  []uint{1, 2, 2, 0},
@@ -56,21 +50,21 @@ func TestPlanMergesEntityCoreChanges(t *testing.T) {
 		RemoveTags: []string{"old-service", "old-service"},
 	})
 
-	assertUintSlice(t, "outbound ids", plan.OutboundIDs(), []uint{1, 2})
-	assertUintSlice(t, "endpoint ids", plan.EndpointIDs(), []uint{3})
-	assertUintSlice(t, "inbound ids", plan.InboundIDs(), []uint{4})
-	assertUintSlice(t, "service ids", plan.ServiceIDs(), []uint{9, 5})
-	assertStringSlice(t, "removed outbound tags", plan.RemovedOutboundTags(), []string{"old-out"})
-	assertStringSlice(t, "removed endpoint tags", plan.RemovedEndpointTags(), []string{"old-ep"})
-	assertStringSlice(t, "removed inbound tags", plan.RemovedInboundTags(), []string{"old-in"})
-	assertStringSlice(t, "removed service tags", plan.RemovedServiceTags(), []string{"old-service"})
+	assertUintSlice(t, "outbound ids", plan.Changes().Outbounds.ReloadIDs, []uint{1, 2})
+	assertUintSlice(t, "endpoint ids", plan.Changes().Endpoints.ReloadIDs, []uint{3})
+	assertUintSlice(t, "inbound ids", plan.Changes().Inbounds.ReloadIDs, []uint{4})
+	assertUintSlice(t, "service ids", plan.Changes().Services.ReloadIDs, []uint{9, 5})
+	assertStringSlice(t, "removed outbound tags", plan.Changes().Outbounds.RemoveTags, []string{"old-out"})
+	assertStringSlice(t, "removed endpoint tags", plan.Changes().Endpoints.RemoveTags, []string{"old-ep"})
+	assertStringSlice(t, "removed inbound tags", plan.Changes().Inbounds.RemoveTags, []string{"old-in"})
+	assertStringSlice(t, "removed service tags", plan.Changes().Services.RemoveTags, []string{"old-service"})
 	if !plan.HasObjectChanges() {
 		t.Fatal("merged entity changes must mark the plan as having object changes")
 	}
 }
 
 func TestPlanMergeRestartReason(t *testing.T) {
-	plan := NewPlan("outbounds")
+	var plan Plan
 
 	plan.MergeOutboundChange(&Change{
 		NeedsRestart:  true,
@@ -95,7 +89,7 @@ func TestPlanMergeRestartReason(t *testing.T) {
 }
 
 func TestPlanNilChangesAreIgnored(t *testing.T) {
-	plan := NewPlan("services")
+	var plan Plan
 
 	plan.MergeInboundChange(nil)
 	plan.MergeOutboundChange(nil)

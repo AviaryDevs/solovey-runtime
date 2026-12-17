@@ -6,7 +6,7 @@ import (
 )
 
 func TestRestartManagerRunBlockingWaitsForInFlightOperation(t *testing.T) {
-	manager := NewManager(time.Hour, func() error { return nil })
+	manager := NewManager(time.Hour, func() {})
 	started := make(chan struct{})
 	release := make(chan struct{})
 	firstDone := make(chan error, 1)
@@ -50,8 +50,8 @@ func TestRestartManagerRunBlockingWaitsForInFlightOperation(t *testing.T) {
 }
 
 func TestRestartManagerRunBlockingWaitsForPendingRestart(t *testing.T) {
-	manager := NewManager(time.Hour, func() error { return nil })
-	if err := manager.SendSighup(); err != nil {
+	manager := NewManager(time.Hour, func() {})
+	if err := manager.ScheduleRestart(0); err != nil {
 		t.Fatal(err)
 	}
 

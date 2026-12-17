@@ -7,9 +7,8 @@ import (
 
 func TestRestartManagerExtraScheduleDedupesPendingRun(t *testing.T) {
 	called := make(chan struct{}, 2)
-	manager := NewManager(time.Hour, func() error {
+	manager := NewManager(time.Hour, func() {
 		called <- struct{}{}
-		return nil
 	})
 
 	if err := manager.ScheduleRestart(time.Hour); err != nil {
@@ -42,9 +41,8 @@ func TestRestartManagerExtraScheduleDedupesPendingRun(t *testing.T) {
 
 func TestRestartManagerExtraCancelPendingIsIdempotent(t *testing.T) {
 	called := make(chan struct{}, 1)
-	manager := NewManager(time.Hour, func() error {
+	manager := NewManager(time.Hour, func() {
 		called <- struct{}{}
-		return nil
 	})
 
 	if err := manager.ScheduleRestart(100 * time.Millisecond); err != nil {
@@ -65,9 +63,8 @@ func TestRestartManagerExtraCancelPendingIsIdempotent(t *testing.T) {
 
 func TestScheduleRestartBlockingWaitsForInFlightOperation(t *testing.T) {
 	signaled := make(chan struct{}, 1)
-	manager := NewManager(time.Millisecond, func() error {
+	manager := NewManager(time.Millisecond, func() {
 		signaled <- struct{}{}
-		return nil
 	})
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -106,7 +103,7 @@ func TestScheduleRestartBlockingWaitsForInFlightOperation(t *testing.T) {
 }
 
 func TestScheduleRestartBlockingAcceptsExistingPendingRestart(t *testing.T) {
-	manager := NewManager(time.Hour, func() error { return nil })
+	manager := NewManager(time.Hour, func() {})
 	if err := manager.ScheduleRestart(time.Hour); err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@ import (
 )
 
 func TestManagerDedupesInFlightOperation(t *testing.T) {
-	manager := NewManager(time.Hour, func() error { return nil })
+	manager := NewManager(time.Hour, func() {})
 	started := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan error, 1)
@@ -46,14 +46,13 @@ func TestManagerDedupesInFlightOperation(t *testing.T) {
 	}
 }
 
-func TestManagerCancelPendingSighup(t *testing.T) {
+func TestManagerCancelPendingDefaultRestart(t *testing.T) {
 	called := make(chan struct{}, 1)
-	manager := NewManager(50*time.Millisecond, func() error {
+	manager := NewManager(50*time.Millisecond, func() {
 		called <- struct{}{}
-		return nil
 	})
 
-	if err := manager.SendSighup(); err != nil {
+	if err := manager.ScheduleRestart(0); err != nil {
 		t.Fatal(err)
 	}
 	ran := false
@@ -64,7 +63,7 @@ func TestManagerCancelPendingSighup(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ran {
-		t.Fatal("operation ran while delayed SIGHUP was pending")
+		t.Fatal("operation ran while delayed restart was pending")
 	}
 
 	manager.CancelPending()
@@ -75,12 +74,12 @@ func TestManagerCancelPendingSighup(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !ran {
-		t.Fatal("operation did not run after pending SIGHUP was canceled")
+		t.Fatal("operation did not run after pending restart was canceled")
 	}
 
 	select {
 	case <-called:
-		t.Fatal("delayed SIGHUP signal ran after cancellation")
+		t.Fatal("delayed restart signal ran after cancellation")
 	case <-time.After(75 * time.Millisecond):
 	}
 }
@@ -88,13 +87,15 @@ func TestManagerCancelPendingSighup(t *testing.T) {
 func TestScheduledSignalCanSynchronouslyAcquireManager(t *testing.T) {
 	completed := make(chan struct{})
 	var manager *Manager
-	manager = NewManager(time.Millisecond, func() error {
-		return manager.RunBlocking(func() error {
+	manager = NewManager(time.Millisecond, func() {
+		if err := manager.RunBlocking(func() error {
 			close(completed)
 			return nil
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	})
-	if err := manager.SendSighup(); err != nil {
+	if err := manager.ScheduleRestart(0); err != nil {
 		t.Fatal(err)
 	}
 	select {

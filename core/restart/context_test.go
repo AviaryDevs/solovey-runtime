@@ -8,7 +8,7 @@ import (
 )
 
 func TestRunBlockingContextCancelsBeforeOwnership(t *testing.T) {
-	manager := NewManager(time.Hour, func() error { return nil })
+	manager := NewManager(time.Hour, func() {})
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan error, 1)

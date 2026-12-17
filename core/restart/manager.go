@@ -1,11 +1,10 @@
+// Package restart serializes local Core lifecycle and apply operations.
 package restart
 
 import (
 	"context"
 	"sync"
 	"time"
-
-	logger "github.com/AviaryDevs/solovey-ui/logger"
 )
 
 type Manager struct {
@@ -13,14 +12,17 @@ type Manager struct {
 	cond         *sync.Cond
 	inFlight     bool
 	pendingTimer *time.Timer
-	signalDelay  time.Duration
-	signal       func() error
+	defaultDelay time.Duration
+	restart      func()
 }
 
-func NewManager(signalDelay time.Duration, signal func() error) *Manager {
+// NewManager binds the consumer's restart callback. The manager owns timing
+// and serialization only; the caller handles OS signalling and error reporting.
+// The callback may reacquire the manager for a synchronous restart.
+func NewManager(defaultDelay time.Duration, restart func()) *Manager {
 	manager := &Manager{
-		signalDelay: signalDelay,
-		signal:      signal,
+		defaultDelay: defaultDelay,
+		restart:      restart,
 	}
 	manager.cond = sync.NewCond(&manager.mu)
 	return manager
@@ -55,13 +57,9 @@ func (m *Manager) RunBlockingContext(ctx context.Context, operation func() error
 	return operation()
 }
 
-func (m *Manager) SendSighup() error {
-	return m.ScheduleRestart(m.signalDelay)
-}
-
 func (m *Manager) ScheduleRestart(delay time.Duration) error {
 	if delay <= 0 {
-		delay = m.signalDelay
+		delay = m.defaultDelay
 	}
 	if !m.begin() {
 		return nil
@@ -75,7 +73,7 @@ func (m *Manager) ScheduleRestart(delay time.Duration) error {
 // operation is allowed to finish before a new timer is armed.
 func (m *Manager) ScheduleRestartBlocking(delay time.Duration) error {
 	if delay <= 0 {
-		delay = m.signalDelay
+		delay = m.defaultDelay
 	}
 	m.mu.Lock()
 	for m.inFlight {
@@ -98,13 +96,10 @@ func (m *Manager) armRestartTimer(delay time.Duration) {
 		m.mu.Lock()
 		self := timer
 		m.mu.Unlock()
-		// Sending SIGHUP may synchronously run the in-process restart adapter on
-		// Windows. Release scheduler ownership first so that restart can acquire
-		// the same manager instead of silently skipping its core start.
+		// Release scheduler ownership before calling a restart adapter
+		// that may synchronously reacquire this same manager.
 		m.endPending(self)
-		if err := m.signal(); err != nil {
-			logger.Error("send signal SIGHUP failed:", err)
-		}
+		m.restart()
 	})
 	m.pendingTimer = timer
 	m.mu.Unlock()
