@@ -1,156 +1,166 @@
-package coreinboundcontrol
+// Package inboundcapability evaluates native fallback shapes for the selected Core.
+package inboundcapability
 
 import (
 	"sort"
 	"strings"
+
+	contract "github.com/AviaryDevs/solovey-host/coreruntime/inboundcontrol"
 )
 
-func ResolveNativeFallbackCapabilityV1(input CapabilityInputV1) NativeFallbackCapabilityV1 {
-	result := NativeFallbackCapabilityV1{
-		Disposition: CapabilityUnknown, Variant: NativeFallbackNone,
-		CapabilityResolverRevision: CapabilityResolverRevisionV1,
+// IdentityVerifier validates the consumer's known provider/build evidence. The
+// resolver neither trusts a label in the input nor admits an inbound mutation.
+type IdentityVerifier func(contract.CoreRuntimeIdentityV1) bool
+
+// ResolveNativeFallbackCapabilityV1 resolves the provider's supported shape.
+// The composition supplies its verified identity predicate and attaches its
+// own qualification revision to the returned value. A missing verifier never
+// promotes a fallback to supported.
+func ResolveNativeFallbackCapabilityV1(input contract.CapabilityInputV1, verify IdentityVerifier) contract.NativeFallbackCapabilityV1 {
+	result := contract.NativeFallbackCapabilityV1{
+		Disposition: contract.CapabilityUnknown, Variant: contract.NativeFallbackNone,
 	}
 	inboundType := strings.ToLower(strings.TrimSpace(input.InboundType))
 	if !input.ShapeKnown {
-		result.ReasonCodes = []ReasonCode{ReasonInboundShapeUnknown}
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonInboundShapeUnknown}
 		return result
 	}
 	if input.Listener.Port == 0 {
-		result.ReasonCodes = []ReasonCode{ReasonListenerPortInvalid}
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonListenerPortInvalid}
 		return result
 	}
 	switch inboundType {
 	case "hysteria", "hysteria2", "tuic", "quic":
-		result.Disposition = CapabilityOutOfScope
-		result.ReasonCodes = []ReasonCode{ReasonProtocolOutOfScope}
+		result.Disposition = contract.CapabilityOutOfScope
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonProtocolOutOfScope}
 		return result
 	case "vless":
-		return resolveVLESSCapability(input, result)
+		return resolveVLESSCapability(input, result, verify)
 	case "trojan":
-		return resolveTrojanCapability(input, result)
+		return resolveTrojanCapability(input, result, verify)
 	default:
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonInboundTypeUnsupported}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonInboundTypeUnsupported}
 		return result
 	}
 }
 
-func resolveVLESSCapability(input CapabilityInputV1, result NativeFallbackCapabilityV1) NativeFallbackCapabilityV1 {
+func resolveVLESSCapability(input contract.CapabilityInputV1, result contract.NativeFallbackCapabilityV1, verify IdentityVerifier) contract.NativeFallbackCapabilityV1 {
 	if !input.TLS.Enabled {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonVLESSFallbackUnavailable}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonVLESSFallbackUnavailable}
 		return result
 	}
 	if !input.TLS.Reality.Enabled {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonVLESSOrdinaryTLSUnsupported}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonVLESSOrdinaryTLSUnsupported}
 		return result
 	}
 	if input.Listener.Network != "tcp" {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonListenerNetworkUnknown}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonListenerNetworkUnknown}
 		return result
 	}
 	if input.Transport.Present {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonV2RayTransportUnsupported}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonV2RayTransportUnsupported}
 		return result
 	}
 	if input.TLS.Reality.Handshake.Kind != "tcp_host_port" {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonRealityTargetNotTCP}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonRealityTargetNotTCP}
 		return result
 	}
-	if !runtimeIdentityVerified(input.Runtime) {
-		result.ReasonCodes = []ReasonCode{ReasonRuntimeIdentityUnverified}
+	if verify == nil || !verify(input.Runtime) {
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonRuntimeIdentityUnverified}
 		return result
 	}
 	if !input.Runtime.WithUTLS {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonWithUTLSRequired}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonWithUTLSRequired}
 		return result
 	}
-	result.Disposition = CapabilitySupportedNaturalFallback
-	result.Variant = NativeFallbackVLESSRealityTCP
+	result.Disposition = contract.CapabilitySupportedNaturalFallback
+	result.Variant = contract.NativeFallbackVLESSRealityTCP
 	result.NaturalInvalidTrafficFallback = true
 	return result
 }
 
-func resolveTrojanCapability(input CapabilityInputV1, result NativeFallbackCapabilityV1) NativeFallbackCapabilityV1 {
+func resolveTrojanCapability(input contract.CapabilityInputV1, result contract.NativeFallbackCapabilityV1, verify IdentityVerifier) contract.NativeFallbackCapabilityV1 {
 	if input.Listener.Network != "tcp" {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonListenerNetworkUnknown}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonListenerNetworkUnknown}
 		return result
 	}
 	if input.Transport.Present {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonV2RayTransportUnsupported}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonV2RayTransportUnsupported}
 		return result
 	}
 	if input.Multiplex.Present {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonTrojanMultiplexUnproven}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonTrojanMultiplexUnproven}
 		return result
 	}
 	if !input.TLS.Enabled {
 		if len(input.ALPNFallbacks) > 0 {
-			result.Disposition = CapabilityUnsupported
-			result.ReasonCodes = []ReasonCode{ReasonTrojanTLSRequired}
+			result.Disposition = contract.CapabilityUnsupported
+			result.ReasonCodes = []contract.ReasonCode{contract.ReasonTrojanTLSRequired}
 			return result
 		}
-		result.Disposition = CapabilityNotShipped
-		result.ReasonCodes = []ReasonCode{ReasonTrojanTLSRequired}
+		result.Disposition = contract.CapabilityNotShipped
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonTrojanTLSRequired}
 		return result
 	}
 	if !input.DefaultFallback.Present && len(input.ALPNFallbacks) == 0 {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonTrojanFallbackNotConfigured}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonTrojanFallbackNotConfigured}
 		return result
 	}
 	if input.DefaultFallback.Present && input.DefaultFallback.Kind != "tcp_host_port" {
-		result.Disposition = CapabilityUnsupported
-		result.ReasonCodes = []ReasonCode{ReasonFallbackTargetNotTCP}
+		result.Disposition = contract.CapabilityUnsupported
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonFallbackTargetNotTCP}
 		return result
 	}
 	if len(input.ALPNFallbacks) > 0 {
 		if len(input.TLS.ALPN) == 0 {
-			result.Disposition = CapabilityUnsupported
-			result.ReasonCodes = []ReasonCode{ReasonTrojanALPNSetUnknown}
+			result.Disposition = contract.CapabilityUnsupported
+			result.ReasonCodes = []contract.ReasonCode{contract.ReasonTrojanALPNSetUnknown}
 			return result
 		}
 		if !exhaustiveALPN(input.TLS.ALPN, input.ALPNFallbacks) {
-			result.Disposition = CapabilityUnsupported
-			result.ReasonCodes = []ReasonCode{ReasonTrojanALPNNotExhaustive}
+			result.Disposition = contract.CapabilityUnsupported
+			result.ReasonCodes = []contract.ReasonCode{contract.ReasonTrojanALPNNotExhaustive}
 			return result
 		}
 	}
-	if !runtimeIdentityVerified(input.Runtime) {
-		result.ReasonCodes = []ReasonCode{ReasonRuntimeIdentityUnverified}
+	if verify == nil || !verify(input.Runtime) {
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonRuntimeIdentityUnverified}
 		return result
 	}
-	result.Disposition = CapabilitySupported
+	result.Disposition = contract.CapabilitySupported
 	result.NaturalInvalidTrafficFallback = true
 	switch {
 	case input.DefaultFallback.Present && len(input.ALPNFallbacks) > 0:
-		result.Variant = NativeFallbackTrojanDefaultALPNTCP
+		result.Variant = contract.NativeFallbackTrojanDefaultALPNTCP
 	case len(input.ALPNFallbacks) > 0:
-		result.Variant = NativeFallbackTrojanALPNTCP
+		result.Variant = contract.NativeFallbackTrojanALPNTCP
 	default:
-		result.Variant = NativeFallbackTrojanDefaultTCP
+		result.Variant = contract.NativeFallbackTrojanDefaultTCP
 	}
 	return result
 }
 
-func exhaustiveALPN(admitted []string, fallbacks []ALPNFallbackShapeV1) bool {
+func exhaustiveALPN(admitted []string, fallbacks []contract.ALPNFallbackShapeV1) bool {
 	for _, value := range admitted {
-		if !safeALPN(value) {
+		if !ALPNNameValidV1(value) {
 			return false
 		}
 	}
 	expected := exactStrings(admitted)
 	actual := make([]string, 0, len(fallbacks))
 	for _, fallback := range fallbacks {
-		if !safeALPN(fallback.ALPN) || !fallback.Target.Present || fallback.Target.Kind != "tcp_host_port" {
+		if !ALPNNameValidV1(fallback.ALPN) || !fallback.Target.Present || fallback.Target.Kind != "tcp_host_port" {
 			return false
 		}
 		actual = append(actual, fallback.ALPN)
@@ -181,7 +191,8 @@ func exactStrings(values []string) []string {
 	return result
 }
 
-func safeALPN(value string) bool {
+// ALPNNameValidV1 validates the exact case-sensitive Core fallback map key.
+func ALPNNameValidV1(value string) bool {
 	if value == "" || value != strings.TrimSpace(value) || len(value) > 64 ||
 		strings.ContainsAny(value, "\\:?#&={}[]<>\"'\r\n\t ") || strings.HasPrefix(value, "/") ||
 		strings.HasPrefix(value, "./") || strings.HasPrefix(value, "../") || strings.Contains(value, "/./") ||
@@ -189,8 +200,4 @@ func safeALPN(value string) bool {
 		return false
 	}
 	return true
-}
-
-func runtimeIdentityVerified(identity CoreRuntimeIdentityV1) bool {
-	return RuntimeIdentityVerifiedV1(identity)
 }

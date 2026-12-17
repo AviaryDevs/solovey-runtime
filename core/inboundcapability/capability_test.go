@@ -1,116 +1,121 @@
-package coreinboundcontrol
+package inboundcapability
 
-import "testing"
+import (
+	"slices"
+	"testing"
 
-func baseCapabilityInput(inboundType string) CapabilityInputV1 {
-	return CapabilityInputV1{
-		Runtime: exactIdentity(true), ShapeKnown: true, InboundType: inboundType,
-		Listener: ListenerShapeV1{Network: "tcp", AddressFamily: "ipv4", Bind: "0.0.0.0", Port: 443},
+	contract "github.com/AviaryDevs/solovey-host/coreruntime/inboundcontrol"
+)
+
+func baseCapabilityInput(inboundType string) contract.CapabilityInputV1 {
+	return contract.CapabilityInputV1{
+		Runtime: fixtureIdentity(true), ShapeKnown: true, InboundType: inboundType,
+		Listener: contract.ListenerShapeV1{Network: "tcp", AddressFamily: "ipv4", Bind: "0.0.0.0", Port: 443},
 	}
 }
 
 func TestVLESSPlainAndOrdinaryTLSAreUnsupported(t *testing.T) {
-	plain := ResolveNativeFallbackCapabilityV1(baseCapabilityInput("vless"))
-	if plain.Disposition != CapabilityUnsupported || !containsReason(plain.ReasonCodes, ReasonVLESSFallbackUnavailable) {
+	plain := resolveFixtureCapability(baseCapabilityInput("vless"))
+	if plain.Disposition != contract.CapabilityUnsupported || !containsReason(plain.ReasonCodes, contract.ReasonVLESSFallbackUnavailable) {
 		t.Fatalf("plain VLESS = %#v", plain)
 	}
 	tlsInput := baseCapabilityInput("vless")
 	tlsInput.TLS.Enabled = true
-	tlsResult := ResolveNativeFallbackCapabilityV1(tlsInput)
-	if tlsResult.Disposition != CapabilityUnsupported || !containsReason(tlsResult.ReasonCodes, ReasonVLESSOrdinaryTLSUnsupported) {
+	tlsResult := resolveFixtureCapability(tlsInput)
+	if tlsResult.Disposition != contract.CapabilityUnsupported || !containsReason(tlsResult.ReasonCodes, contract.ReasonVLESSOrdinaryTLSUnsupported) {
 		t.Fatalf("TLS VLESS = %#v", tlsResult)
 	}
 }
 
-func TestPinnedTCPVLESSRealityRequiresWithUTLS(t *testing.T) {
+func TestQualifiedTCPVLESSRealityRequiresWithUTLS(t *testing.T) {
 	input := baseCapabilityInput("vless")
-	input.TLS = TLSShapeV1{Enabled: true, Reality: RealityShapeV1{Present: true, Enabled: true, Handshake: TargetShapeV1{Present: true, Kind: "tcp_host_port"}}}
-	result := ResolveNativeFallbackCapabilityV1(input)
-	if result.Disposition != CapabilitySupportedNaturalFallback || result.Variant != NativeFallbackVLESSRealityTCP ||
+	input.TLS = contract.TLSShapeV1{Enabled: true, Reality: contract.RealityShapeV1{Present: true, Enabled: true, Handshake: contract.TargetShapeV1{Present: true, Kind: "tcp_host_port"}}}
+	result := resolveFixtureCapability(input)
+	if result.Disposition != contract.CapabilitySupportedNaturalFallback || result.Variant != contract.NativeFallbackVLESSRealityTCP ||
 		!result.NaturalInvalidTrafficFallback || result.ForcedSameSubjectDecoyRoute {
 		t.Fatalf("VLESS REALITY = %#v", result)
 	}
-	input.Runtime = exactIdentity(false)
-	result = ResolveNativeFallbackCapabilityV1(input)
-	if result.Disposition != CapabilityUnsupported || !containsReason(result.ReasonCodes, ReasonWithUTLSRequired) {
+	input.Runtime = fixtureIdentity(false)
+	result = resolveFixtureCapability(input)
+	if result.Disposition != contract.CapabilityUnsupported || !containsReason(result.ReasonCodes, contract.ReasonWithUTLSRequired) {
 		t.Fatalf("VLESS REALITY without with_utls = %#v", result)
 	}
 }
 
 func TestVLESSRealityRejectsUnixTransportAndUnknownShape(t *testing.T) {
 	input := baseCapabilityInput("vless")
-	input.TLS = TLSShapeV1{Enabled: true, Reality: RealityShapeV1{Present: true, Enabled: true, Handshake: TargetShapeV1{Present: true, Kind: "unix"}}}
-	if result := ResolveNativeFallbackCapabilityV1(input); result.Disposition != CapabilityUnsupported || !containsReason(result.ReasonCodes, ReasonRealityTargetNotTCP) {
+	input.TLS = contract.TLSShapeV1{Enabled: true, Reality: contract.RealityShapeV1{Present: true, Enabled: true, Handshake: contract.TargetShapeV1{Present: true, Kind: "unix"}}}
+	if result := resolveFixtureCapability(input); result.Disposition != contract.CapabilityUnsupported || !containsReason(result.ReasonCodes, contract.ReasonRealityTargetNotTCP) {
 		t.Fatalf("Unix target = %#v", result)
 	}
 	input.TLS.Reality.Handshake.Kind = "tcp_host_port"
-	input.Transport = TransportShapeV1{Present: true, Type: "ws"}
-	if result := ResolveNativeFallbackCapabilityV1(input); result.Disposition != CapabilityUnsupported || !containsReason(result.ReasonCodes, ReasonV2RayTransportUnsupported) {
+	input.Transport = contract.TransportShapeV1{Present: true, Type: "ws"}
+	if result := resolveFixtureCapability(input); result.Disposition != contract.CapabilityUnsupported || !containsReason(result.ReasonCodes, contract.ReasonV2RayTransportUnsupported) {
 		t.Fatalf("transport = %#v", result)
 	}
 	input.ShapeKnown = false
-	if result := ResolveNativeFallbackCapabilityV1(input); result.Disposition != CapabilityUnknown {
+	if result := resolveFixtureCapability(input); result.Disposition != contract.CapabilityUnknown {
 		t.Fatalf("unknown shape = %#v", result)
 	}
 }
 
 func TestTrojanTLSDefaultAndExhaustiveALPNAreSupported(t *testing.T) {
 	input := baseCapabilityInput("trojan")
-	input.TLS = TLSShapeV1{Enabled: true}
-	input.DefaultFallback = TargetShapeV1{Present: true, Kind: "tcp_host_port"}
-	result := ResolveNativeFallbackCapabilityV1(input)
-	if result.Disposition != CapabilitySupported || result.Variant != NativeFallbackTrojanDefaultTCP || !result.NaturalInvalidTrafficFallback || result.ForcedSameSubjectDecoyRoute {
+	input.TLS = contract.TLSShapeV1{Enabled: true}
+	input.DefaultFallback = contract.TargetShapeV1{Present: true, Kind: "tcp_host_port"}
+	result := resolveFixtureCapability(input)
+	if result.Disposition != contract.CapabilitySupported || result.Variant != contract.NativeFallbackTrojanDefaultTCP || !result.NaturalInvalidTrafficFallback || result.ForcedSameSubjectDecoyRoute {
 		t.Fatalf("Trojan default = %#v", result)
 	}
 	input.TLS.ALPN = []string{"http/1.1", "h2"}
-	input.ALPNFallbacks = []ALPNFallbackShapeV1{
-		{ALPN: "h2", Target: TargetShapeV1{Present: true, Kind: "tcp_host_port"}},
-		{ALPN: "http/1.1", Target: TargetShapeV1{Present: true, Kind: "tcp_host_port"}},
+	input.ALPNFallbacks = []contract.ALPNFallbackShapeV1{
+		{ALPN: "h2", Target: contract.TargetShapeV1{Present: true, Kind: "tcp_host_port"}},
+		{ALPN: "http/1.1", Target: contract.TargetShapeV1{Present: true, Kind: "tcp_host_port"}},
 	}
-	result = ResolveNativeFallbackCapabilityV1(input)
-	if result.Disposition != CapabilitySupported || result.Variant != NativeFallbackTrojanDefaultALPNTCP {
+	result = resolveFixtureCapability(input)
+	if result.Disposition != contract.CapabilitySupported || result.Variant != contract.NativeFallbackTrojanDefaultALPNTCP {
 		t.Fatalf("Trojan ALPN = %#v", result)
 	}
 }
 
 func TestTrojanALPNFailsClosed(t *testing.T) {
 	input := baseCapabilityInput("trojan")
-	input.TLS = TLSShapeV1{Enabled: true, ALPN: []string{"h2", "http/1.1"}}
-	input.ALPNFallbacks = []ALPNFallbackShapeV1{{ALPN: "h2", Target: TargetShapeV1{Present: true, Kind: "tcp_host_port"}}}
-	if result := ResolveNativeFallbackCapabilityV1(input); result.Disposition != CapabilityUnsupported || !containsReason(result.ReasonCodes, ReasonTrojanALPNNotExhaustive) {
+	input.TLS = contract.TLSShapeV1{Enabled: true, ALPN: []string{"h2", "http/1.1"}}
+	input.ALPNFallbacks = []contract.ALPNFallbackShapeV1{{ALPN: "h2", Target: contract.TargetShapeV1{Present: true, Kind: "tcp_host_port"}}}
+	if result := resolveFixtureCapability(input); result.Disposition != contract.CapabilityUnsupported || !containsReason(result.ReasonCodes, contract.ReasonTrojanALPNNotExhaustive) {
 		t.Fatalf("partial ALPN = %#v", result)
 	}
 	input.TLS.Enabled = false
-	if result := ResolveNativeFallbackCapabilityV1(input); result.Disposition != CapabilityUnsupported || !containsReason(result.ReasonCodes, ReasonTrojanTLSRequired) {
+	if result := resolveFixtureCapability(input); result.Disposition != contract.CapabilityUnsupported || !containsReason(result.ReasonCodes, contract.ReasonTrojanTLSRequired) {
 		t.Fatalf("ALPN without TLS = %#v", result)
 	}
 }
 
 func TestTrojanALPNCoverageUsesExactRuntimeKeys(t *testing.T) {
 	input := baseCapabilityInput("trojan")
-	input.TLS = TLSShapeV1{Enabled: true, ALPN: []string{"h2"}}
-	input.ALPNFallbacks = []ALPNFallbackShapeV1{{ALPN: " h2", Target: TargetShapeV1{Present: true, Kind: "tcp_host_port"}}}
-	result := ResolveNativeFallbackCapabilityV1(input)
-	if result.Disposition != CapabilityUnsupported || !containsReason(result.ReasonCodes, ReasonTrojanALPNNotExhaustive) {
+	input.TLS = contract.TLSShapeV1{Enabled: true, ALPN: []string{"h2"}}
+	input.ALPNFallbacks = []contract.ALPNFallbackShapeV1{{ALPN: " h2", Target: contract.TargetShapeV1{Present: true, Kind: "tcp_host_port"}}}
+	result := resolveFixtureCapability(input)
+	if result.Disposition != contract.CapabilityUnsupported || !containsReason(result.ReasonCodes, contract.ReasonTrojanALPNNotExhaustive) {
 		t.Fatalf("non-exact ALPN map = %#v", result)
 	}
 }
 
 func TestTrojanNonTLSTransportAndMultiplexAreNotAdmitted(t *testing.T) {
-	nonTLS := ResolveNativeFallbackCapabilityV1(baseCapabilityInput("trojan"))
-	if nonTLS.Disposition != CapabilityNotShipped {
+	nonTLS := resolveFixtureCapability(baseCapabilityInput("trojan"))
+	if nonTLS.Disposition != contract.CapabilityNotShipped {
 		t.Fatalf("non-TLS Trojan = %#v", nonTLS)
 	}
 	input := baseCapabilityInput("trojan")
 	input.TLS.Enabled = true
-	input.DefaultFallback = TargetShapeV1{Present: true, Kind: "tcp_host_port"}
-	input.Transport = TransportShapeV1{Present: true, Type: "grpc"}
-	if result := ResolveNativeFallbackCapabilityV1(input); result.Disposition != CapabilityUnsupported {
+	input.DefaultFallback = contract.TargetShapeV1{Present: true, Kind: "tcp_host_port"}
+	input.Transport = contract.TransportShapeV1{Present: true, Type: "grpc"}
+	if result := resolveFixtureCapability(input); result.Disposition != contract.CapabilityUnsupported {
 		t.Fatalf("Trojan transport = %#v", result)
 	}
-	input.Transport = TransportShapeV1{}
-	input.Multiplex = MultiplexShapeV1{Present: true, Enabled: true}
-	if result := ResolveNativeFallbackCapabilityV1(input); result.Disposition != CapabilityUnsupported || !containsReason(result.ReasonCodes, ReasonTrojanMultiplexUnproven) {
+	input.Transport = contract.TransportShapeV1{}
+	input.Multiplex = contract.MultiplexShapeV1{Present: true, Enabled: true}
+	if result := resolveFixtureCapability(input); result.Disposition != contract.CapabilityUnsupported || !containsReason(result.ReasonCodes, contract.ReasonTrojanMultiplexUnproven) {
 		t.Fatalf("Trojan multiplex = %#v", result)
 	}
 }
@@ -119,14 +124,42 @@ func TestDatagramProtocolsAreOutOfScopeAndUnknownRuntimeBlocksAdmission(t *testi
 	for _, inboundType := range []string{"hysteria", "hysteria2", "tuic", "quic"} {
 		input := baseCapabilityInput(inboundType)
 		input.Listener.Network = "udp"
-		if result := ResolveNativeFallbackCapabilityV1(input); result.Disposition != CapabilityOutOfScope {
+		if result := resolveFixtureCapability(input); result.Disposition != contract.CapabilityOutOfScope {
 			t.Fatalf("%s = %#v", inboundType, result)
 		}
 	}
 	input := baseCapabilityInput("vless")
-	input.Runtime = ResolveRuntimeIdentityV1(RuntimeBuildInputV1{})
-	input.TLS = TLSShapeV1{Enabled: true, Reality: RealityShapeV1{Present: true, Enabled: true, Handshake: TargetShapeV1{Present: true, Kind: "tcp_host_port"}}}
-	if result := ResolveNativeFallbackCapabilityV1(input); result.Disposition != CapabilityUnknown || !containsReason(result.ReasonCodes, ReasonRuntimeIdentityUnverified) {
+	input.Runtime = contract.CoreRuntimeIdentityV1{}
+	input.TLS = contract.TLSShapeV1{Enabled: true, Reality: contract.RealityShapeV1{Present: true, Enabled: true, Handshake: contract.TargetShapeV1{Present: true, Kind: "tcp_host_port"}}}
+	if result := resolveFixtureCapability(input); result.Disposition != contract.CapabilityUnknown || !containsReason(result.ReasonCodes, contract.ReasonRuntimeIdentityUnverified) {
 		t.Fatalf("unknown runtime = %#v", result)
+	}
+}
+
+func fixtureIdentity(withUTLS bool) contract.CoreRuntimeIdentityV1 {
+	return contract.CoreRuntimeIdentityV1{WithUTLS: withUTLS, IdentityRevision: "fixture-identity"}
+}
+
+func resolveFixtureCapability(input contract.CapabilityInputV1) contract.NativeFallbackCapabilityV1 {
+	return ResolveNativeFallbackCapabilityV1(input, func(identity contract.CoreRuntimeIdentityV1) bool {
+		return identity.IdentityRevision == "fixture-identity"
+	})
+}
+
+func containsReason(reasons []contract.ReasonCode, want contract.ReasonCode) bool {
+	return slices.Contains(reasons, want)
+}
+
+func TestResolutionCannotTrustAnUnverifiedProviderLabel(t *testing.T) {
+	input := baseCapabilityInput("trojan")
+	input.TLS.Enabled = true
+	input.DefaultFallback = contract.TargetShapeV1{Present: true, Kind: "tcp_host_port"}
+	input.Runtime.State = contract.RuntimeIdentityVerified
+	for _, verify := range []IdentityVerifier{nil, func(contract.CoreRuntimeIdentityV1) bool { return false }} {
+		result := ResolveNativeFallbackCapabilityV1(input, verify)
+		if result.Disposition != contract.CapabilityUnknown || result.NaturalInvalidTrafficFallback ||
+			!containsReason(result.ReasonCodes, contract.ReasonRuntimeIdentityUnverified) {
+			t.Fatalf("unverified fallback was promoted: %+v", result)
+		}
 	}
 }
