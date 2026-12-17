@@ -33,24 +33,28 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify fallback shape and local probe source history
+      - name: Verify relocated source history
         shell: bash
         run: |
           git merge-base --is-ancestor c335ef0e54f13dc471efa3e8db6674798d735ccc HEAD
           git merge-base --is-ancestor 96dcb9d41af93d7fbaea10384eac1584bceb4c2a HEAD
           git merge-base --is-ancestor a101d89edbe6cfdaf6f29223b5b466846a0cce8b HEAD
           git merge-base --is-ancestor 1b063536badbf44cff743b68aeeeaf5a2eb08c19 HEAD
+          git merge-base --is-ancestor 02cf3d1bb6cbdbd81c5e131b848cb6d264bb9815 HEAD
+          git merge-base --is-ancestor ec4a6ff7f1201c99fe38139f6e9d3d076c8c4303 HEAD
+          git merge-base --is-ancestor 9ab010d796c05772e85f2d6fe07ecbf749ee2ae5 HEAD
+          git merge-base --is-ancestor 951f23c1be20f0755e01e3c7670b6063c9740c4d HEAD
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version-file: go.mod
           cache-dependency-path: ${{ matrix.provider.sums }}
       - run: go mod verify
-      - name: Verify probe dependency boundaries
+      - name: Verify executable owner boundaries
         shell: bash
         run: |
-          packages=$(go list -deps -test -tags "$RUNTIME_TAGS" ./core/localproxyprobe)
+          packages=$(go list -deps -test -tags "$RUNTIME_TAGS" ./core/localproxyprobe ./core/restart ./core/entityapply ./config/semanticjson)
           if grep -E '^github\.com/AviaryDevs/(solovey-(ui|node|backend|frontend)|solovey-component-[^/]+)(/|$)' <<<"$packages"; then
-            echo 'Local challenge transactions must not depend on product or component adapters' >&2
+            echo 'Local runtime execution must not depend on product or component adapters' >&2
             exit 1
           fi
       - name: Test the selected provider and feature tags
