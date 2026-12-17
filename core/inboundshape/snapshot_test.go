@@ -1,4 +1,4 @@
-package coreinboundcontrol
+package inboundshape
 
 import (
 	"encoding/json"
@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
+	contract "github.com/AviaryDevs/solovey-host/coreruntime/inboundcontrol"
 )
 
 type fakeEffectiveReader struct {
@@ -20,11 +20,11 @@ func (f fakeEffectiveReader) LookupInbound(string) (bool, string, string, bool) 
 	return f.available, f.typ, f.tag, f.present
 }
 
-func vlessRealityInbound() model.Inbound {
-	return model.Inbound{
-		Id: 17, Type: "vless", Tag: "public-vless", TlsId: 3,
+func vlessRealityInbound() Source {
+	return Source{
+		ID: 17, Type: "vless", Tag: "public-vless", TLSID: 3,
 		Options: json.RawMessage(`{"listen":"0.0.0.0","listen_port":443}`),
-		Tls: &model.Tls{Id: 3, Server: json.RawMessage(`{
+		TLS: &TLSRecord{ID: 3, Server: json.RawMessage(`{
 			"enabled":true,
 			"server_name":"example.com",
 			"reality":{"enabled":true,"handshake":{"server":"127.0.0.1","server_port":8443},"private_key":"private-value","short_id":["00"]}
@@ -32,15 +32,15 @@ func vlessRealityInbound() model.Inbound {
 	}
 }
 
-func trojanInbound() model.Inbound {
-	return model.Inbound{
-		Id: 18, Type: "trojan", Tag: "public-trojan", TlsId: 4,
+func trojanInbound() Source {
+	return Source{
+		ID: 18, Type: "trojan", Tag: "public-trojan", TLSID: 4,
 		Options: json.RawMessage(`{
 			"listen":"::","listen_port":443,
 			"fallback":{"server":"127.0.0.1","server_port":8080},
 			"fallback_for_alpn":{"h2":{"server":"127.0.0.1","server_port":8081},"http/1.1":{"server":"127.0.0.1","server_port":8080}}
 		}`),
-		Tls: &model.Tls{Id: 4, Server: json.RawMessage(`{"enabled":true,"alpn":["http/1.1","h2"],"certificate":["certificate-secret"],"key":["key-secret"]}`)},
+		TLS: &TLSRecord{ID: 4, Server: json.RawMessage(`{"enabled":true,"alpn":["http/1.1","h2"],"certificate":["certificate-secret"],"key":["key-secret"]}`)},
 	}
 }
 
@@ -48,12 +48,12 @@ func TestSnapshotExtractsExactVLESSRealityAndTrojanShapes(t *testing.T) {
 	vless := buildSnapshot(vlessRealityInbound(), 1, exactIdentity(true), nil)
 	if vless.Listener.Network != "tcp" || vless.Listener.AddressFamily != "ipv4" || vless.Listener.Port != 443 ||
 		!vless.TLS.Enabled || !vless.TLS.Reality.Enabled || vless.TLS.Reality.Handshake.Kind != "tcp_host_port" ||
-		vless.Capability.Disposition != CapabilitySupportedNaturalFallback {
+		vless.Capability.Disposition != contract.CapabilitySupportedNaturalFallback {
 		t.Fatalf("VLESS snapshot = %#v", vless)
 	}
 	trojan := buildSnapshot(trojanInbound(), 1, exactIdentity(true), nil)
 	if trojan.Listener.AddressFamily != "ipv6" || trojan.DefaultFallback.Kind != "tcp_host_port" || len(trojan.ALPNFallbacks) != 2 ||
-		trojan.Capability.Disposition != CapabilitySupported || trojan.Capability.Variant != NativeFallbackTrojanDefaultALPNTCP {
+		trojan.Capability.Disposition != contract.CapabilitySupported || trojan.Capability.Variant != contract.NativeFallbackTrojanDefaultALPNTCP {
 		t.Fatalf("Trojan snapshot = %#v", trojan)
 	}
 }
@@ -61,7 +61,7 @@ func TestSnapshotExtractsExactVLESSRealityAndTrojanShapes(t *testing.T) {
 func TestSnapshotExtractsPinnedRedirectAndTProxySemantics(t *testing.T) {
 	tests := []struct {
 		name             string
-		inbound          model.Inbound
+		inbound          Source
 		wantNetworks     []string
 		wantKind         string
 		wantTransparent  bool
@@ -71,28 +71,28 @@ func TestSnapshotExtractsPinnedRedirectAndTProxySemantics(t *testing.T) {
 	}{
 		{
 			name: "redirect tcp",
-			inbound: model.Inbound{Id: 51, Type: "redirect", Tag: "redirect-ingress",
+			inbound: Source{ID: 51, Type: "redirect", Tag: "redirect-ingress",
 				Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":15001}`)},
 			wantNetworks: []string{"tcp"}, wantKind: "redirect",
 			wantOriginalMode: "SO_ORIGINAL_DST",
 		},
 		{
 			name: "tproxy explicit tcp",
-			inbound: model.Inbound{Id: 52, Type: "tproxy", Tag: "tproxy-tcp",
+			inbound: Source{ID: 52, Type: "tproxy", Tag: "tproxy-tcp",
 				Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":15002,"network":"tcp"}`)},
 			wantNetworks: []string{"tcp"}, wantKind: "tproxy", wantTransparent: true, wantPolicyRoute: true,
 			wantOriginalMode: "IP_TRANSPARENT_RECVORIGDSTADDR",
 		},
 		{
 			name: "tproxy explicit udp",
-			inbound: model.Inbound{Id: 53, Type: "tproxy", Tag: "tproxy-udp",
+			inbound: Source{ID: 53, Type: "tproxy", Tag: "tproxy-udp",
 				Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":15003,"network":["udp"]}`)},
 			wantNetworks: []string{"udp"}, wantKind: "tproxy", wantTransparent: true, wantPolicyRoute: true, wantBoundedUDP: true,
 			wantOriginalMode: "IP_TRANSPARENT_RECVORIGDSTADDR",
 		},
 		{
 			name: "tproxy default tcp udp",
-			inbound: model.Inbound{Id: 54, Type: "tproxy", Tag: "tproxy-default",
+			inbound: Source{ID: 54, Type: "tproxy", Tag: "tproxy-default",
 				Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":15004}`)},
 			wantNetworks: []string{"tcp", "udp"}, wantKind: "tproxy", wantTransparent: true, wantPolicyRoute: true, wantBoundedUDP: true,
 			wantOriginalMode: "IP_TRANSPARENT_RECVORIGDSTADDR",
@@ -128,7 +128,7 @@ func TestMapOrderingAndSemanticJSONDoNotChangeRevision(t *testing.T) {
 	left := vlessRealityInbound()
 	right := vlessRealityInbound()
 	right.Options = json.RawMessage(`{ "listen_port" : 443.0, "listen" : "0.0.0.0" }`)
-	right.Tls.Server = json.RawMessage(`{
+	right.TLS.Server = json.RawMessage(`{
 		"reality":{"short_id":["00"],"private_key":"private-value","handshake":{"server_port":8443.0,"server":"127.0.0.1"},"enabled":true},
 		"server_name":"example.com","enabled":true
 	}`)
@@ -154,7 +154,7 @@ func TestRuntimeAndLabIndependentFactsDoNotChangeConfigurationRevision(t *testin
 func TestTLSReferenceIdentityDigestAndCountChangeRevision(t *testing.T) {
 	base := vlessRealityInbound()
 	first := buildSnapshot(base, 1, exactIdentity(true), nil)
-	base.Tls.Server = json.RawMessage(`{"enabled":true,"server_name":"changed.example","reality":{"enabled":true,"handshake":{"server":"127.0.0.1","server_port":8443},"private_key":"private-value"}}`)
+	base.TLS.Server = json.RawMessage(`{"enabled":true,"server_name":"changed.example","reality":{"enabled":true,"handshake":{"server":"127.0.0.1","server_port":8443},"private_key":"private-value"}}`)
 	second := buildSnapshot(base, 1, exactIdentity(true), nil)
 	if first.ConfigurationRevision == second.ConfigurationRevision || first.TLSOptionsDigest == second.TLSOptionsDigest {
 		t.Fatal("TLS digest change did not alter configuration revision")
@@ -163,7 +163,7 @@ func TestTLSReferenceIdentityDigestAndCountChangeRevision(t *testing.T) {
 	if second.ConfigurationRevision == third.ConfigurationRevision {
 		t.Fatal("TLS reference count change did not alter configuration revision")
 	}
-	base.TlsId, base.Tls.Id = 9, 9
+	base.TLSID, base.TLS.ID = 9, 9
 	fourth := buildSnapshot(base, 2, exactIdentity(true), nil)
 	if third.ConfigurationRevision == fourth.ConfigurationRevision {
 		t.Fatal("TLS reference identity change did not alter configuration revision")
@@ -176,7 +176,7 @@ func TestSnapshotOutwardJSONContainsNoSecretsOrPaths(t *testing.T) {
 		"listen":"0.0.0.0","listen_port":443,
 		"users":[{"name":"user-name-secret","uuid":"uuid-secret-value"}]
 	}`)
-	inbound.Tls.Server = json.RawMessage(`{
+	inbound.TLS.Server = json.RawMessage(`{
 		"enabled":true,"server_name":"example.com","alpn":["C:\\\\private\\\\alpn","/private/alpn-secret"],"certificate_path":"C:\\\\private\\\\certificate.pem","key_path":"/private/key.pem",
 		"reality":{"enabled":true,"handshake":{"server":"127.0.0.1","server_port":8443},"private_key":"reality-private-secret","short_id":["secret-short-id"]}
 	}`)
@@ -194,7 +194,7 @@ func TestSnapshotOutwardJSONContainsNoSecretsOrPaths(t *testing.T) {
 
 func TestSnapshotBindsRealityServerNameWithoutExposingIt(t *testing.T) {
 	inbound := vlessRealityInbound()
-	inbound.Tls.Server = json.RawMessage(`{"enabled":true,"server_name":"Decoy.Example","reality":{"enabled":true,"handshake":{"server":"example.com","server_port":443},"private_key":"secret","short_id":["0123456789abcdef"]}}`)
+	inbound.TLS.Server = json.RawMessage(`{"enabled":true,"server_name":"Decoy.Example","reality":{"enabled":true,"handshake":{"server":"example.com","server_port":443},"private_key":"secret","short_id":["0123456789abcdef"]}}`)
 	snapshot := buildSnapshot(inbound, 1, exactIdentity(true), nil)
 	want := digestValue(struct {
 		Schema     string
@@ -213,8 +213,8 @@ func TestSnapshotBindsRealityServerNameWithoutExposingIt(t *testing.T) {
 }
 
 func TestSnapshotPreservesNeutralProxyAndAuthenticationFactsWithoutSecrets(t *testing.T) {
-	inbound := model.Inbound{
-		Id: 19, Type: "mixed", Tag: "mixed-auth",
+	inbound := Source{
+		ID: 19, Type: "mixed", Tag: "mixed-auth",
 		Options: json.RawMessage(`{
 			"listen":"127.0.0.1","listen_port":1080,"proxy_protocol":true,
 			"users":[{"username":"neutral-user-secret","password":"neutral-password-secret"}]
@@ -244,7 +244,7 @@ func TestSnapshotPreservesNeutralProxyAndAuthenticationFactsWithoutSecrets(t *te
 func TestSnapshotExtractsExactSOCKSHTTPAndMixedLocalProxyShapes(t *testing.T) {
 	tests := []struct {
 		name         string
-		inbound      model.Inbound
+		inbound      Source
 		protocols    []string
 		authExpected bool
 		socks4Auth   bool
@@ -254,37 +254,37 @@ func TestSnapshotExtractsExactSOCKSHTTPAndMixedLocalProxyShapes(t *testing.T) {
 	}{
 		{
 			name: "SOCKS no auth",
-			inbound: model.Inbound{Id: 31, Type: "socks", Tag: "socks-local",
+			inbound: Source{ID: 31, Type: "socks", Tag: "socks-local",
 				Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":1080}`)},
 			protocols: []string{"SOCKS4", "SOCKS5"}, dependentUDP: true,
 		},
 		{
 			name: "SOCKS username password",
-			inbound: model.Inbound{Id: 32, Type: "socks", Tag: "socks-auth",
+			inbound: Source{ID: 32, Type: "socks", Tag: "socks-auth",
 				Options: json.RawMessage(`{"listen":"10.0.0.8","listen_port":1080,"users":[{"username":"alice","password":"secret"}]}`)},
 			protocols: []string{"SOCKS5"}, authExpected: true, dependentUDP: true,
 		},
 		{
 			name: "SOCKS4 compatible auth",
-			inbound: model.Inbound{Id: 33, Type: "socks", Tag: "socks4-auth",
+			inbound: Source{ID: 33, Type: "socks", Tag: "socks4-auth",
 				Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":1080,"users":[{"username":"alice","password":""}]}`)},
 			protocols: []string{"SOCKS4", "SOCKS5"}, authExpected: true, socks4Auth: true, dependentUDP: true,
 		},
 		{
 			name: "HTTP TLS",
-			inbound: model.Inbound{Id: 34, Type: "http", Tag: "http-auth",
+			inbound: Source{ID: 34, Type: "http", Tag: "http-auth",
 				Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":8080,"users":[{"username":"alice","password":"secret"}],"tls":{"enabled":true,"server_name":"proxy.example"}}`)},
 			protocols: []string{"HTTP_CONNECT", "HTTP_FORWARD"}, authExpected: true, tls: true,
 		},
 		{
 			name: "Mixed exact shared listener",
-			inbound: model.Inbound{Id: 35, Type: "mixed", Tag: "mixed-local",
+			inbound: Source{ID: 35, Type: "mixed", Tag: "mixed-local",
 				Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":1081}`)},
 			protocols: []string{"HTTP_CONNECT", "HTTP_FORWARD", "SOCKS4", "SOCKS5"}, dependentUDP: true,
 		},
 		{
 			name: "HTTP system proxy diagnostic",
-			inbound: model.Inbound{Id: 36, Type: "http", Tag: "http-system",
+			inbound: Source{ID: 36, Type: "http", Tag: "http-system",
 				Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":8081,"set_system_proxy":true}`)},
 			protocols: []string{"HTTP_CONNECT", "HTTP_FORWARD"}, systemProxy: true,
 		},
@@ -312,7 +312,7 @@ func TestSnapshotExtractsExactSOCKSHTTPAndMixedLocalProxyShapes(t *testing.T) {
 }
 
 func TestLocalProxyShapeRevisionIsSecretFreeAndTracksSemanticDrift(t *testing.T) {
-	firstInbound := model.Inbound{Id: 40, Type: "mixed", Tag: "mixed-auth",
+	firstInbound := Source{ID: 40, Type: "mixed", Tag: "mixed-auth",
 		Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":1080,"users":[{"username":"alice","password":"first-secret"}]}`)}
 	secondInbound := firstInbound
 	secondInbound.Options = json.RawMessage(`{"listen":"127.0.0.1","listen_port":1080,"users":[{"username":"bob","password":"second-secret"}]}`)
@@ -322,7 +322,7 @@ func TestLocalProxyShapeRevisionIsSecretFreeAndTracksSemanticDrift(t *testing.T)
 		first.LocalProxy.Authentication.Revision != second.LocalProxy.Authentication.Revision {
 		t.Fatal("credential values changed the secret-free capability/auth shape revision")
 	}
-	payload, err := json.Marshal([]InboundFallbackSnapshotV1{first, second})
+	payload, err := json.Marshal([]contract.InboundFallbackSnapshotV1{first, second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +343,7 @@ func TestEffectiveTagPresenceAloneDoesNotProveConfiguration(t *testing.T) {
 	inbound := vlessRealityInbound()
 	snapshot := buildSnapshot(inbound, 1, exactIdentity(true), fakeEffectiveReader{available: true, typ: inbound.Type, tag: inbound.Tag, present: true})
 	if !snapshot.Effective.Present || snapshot.Effective.ConfigurationProven || snapshot.Effective.Revision == "" ||
-		!containsReason(snapshot.Effective.ReasonCodes, ReasonEffectiveConfigurationUnproven) {
+		!containsReason(snapshot.Effective.ReasonCodes, contract.ReasonEffectiveConfigurationUnproven) {
 		t.Fatalf("effective fact = %#v", snapshot.Effective)
 	}
 }
@@ -352,32 +352,18 @@ func TestMalformedIncompleteAndUnknownOptionsRemainUnknown(t *testing.T) {
 	inbound := vlessRealityInbound()
 	inbound.Options = json.RawMessage(`{"listen":"0.0.0.0","listen_port":443,"future_option":true}`)
 	snapshot := buildSnapshot(inbound, 1, exactIdentity(true), nil)
-	if snapshot.Capability.Disposition != CapabilityUnknown || !containsReason(snapshot.ReasonCodes, ReasonInboundShapeUnknown) {
+	if snapshot.Capability.Disposition != contract.CapabilityUnknown || !containsReason(snapshot.ReasonCodes, contract.ReasonInboundShapeUnknown) {
 		t.Fatalf("unknown option snapshot = %#v", snapshot)
 	}
 	inbound.Options = json.RawMessage(`{"listen":`)
 	snapshot = buildSnapshot(inbound, 1, exactIdentity(true), nil)
-	if snapshot.Capability.Disposition != CapabilityUnknown || !containsReason(snapshot.ReasonCodes, ReasonInboundOptionsMalformed) {
+	if snapshot.Capability.Disposition != contract.CapabilityUnknown || !containsReason(snapshot.ReasonCodes, contract.ReasonInboundOptionsMalformed) {
 		t.Fatalf("malformed snapshot = %#v", snapshot)
 	}
 	inbound = vlessRealityInbound()
-	inbound.Tls = nil
+	inbound.TLS = nil
 	snapshot = buildSnapshot(inbound, 1, exactIdentity(true), nil)
-	if snapshot.Capability.Disposition != CapabilityUnknown || !containsReason(snapshot.ReasonCodes, ReasonTLSReferenceMissing) {
+	if snapshot.Capability.Disposition != contract.CapabilityUnknown || !containsReason(snapshot.ReasonCodes, contract.ReasonTLSReferenceMissing) {
 		t.Fatalf("missing TLS snapshot = %#v", snapshot)
-	}
-}
-
-func TestServiceExposesOnlyNarrowReadPrivateRoomAndFallbackMutationMethods(t *testing.T) {
-	serviceType := reflect.TypeFor[*Service]()
-	methods := make([]string, 0, serviceType.NumMethod())
-	for index := 0; index < serviceType.NumMethod(); index++ {
-		methods = append(methods, serviceType.Method(index).Name)
-	}
-	if !reflect.DeepEqual(methods, []string{
-		"ApplyFallbackPatch", "FindCheckpoint", "Identity", "InspectCheckpoint", "ListSnapshots", "PrepareCheckpoint", "PreviewFallbackPatch",
-		"ReleaseCheckpoint", "RestoreCheckpoint", "Snapshot", "UseCallRoom", "VerifyEffective",
-	}) {
-		t.Fatalf("service methods = %#v", methods)
 	}
 }

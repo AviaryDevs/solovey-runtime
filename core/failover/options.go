@@ -1,19 +1,17 @@
-package outbounds
+// Package failover implements local outbound failover without a scheduler,
+// persistence, or network authority. The consumer binds its admitted probes.
+package failover
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
-
-	entitytypes "github.com/AviaryDevs/solovey-backend/entityidentity"
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	"github.com/AviaryDevs/solovey-ui/util/common"
-	"gorm.io/gorm"
 )
 
 const (
-	FailoverType              = entitytypes.Failover
+	FailoverType              = "failover"
 	DirectTag                 = "direct"
 	FailoverFinalDirect       = "direct"
 	FailoverFinalReject       = "reject"
@@ -46,7 +44,7 @@ type failoverOptions struct {
 func parseFailoverOptions(options json.RawMessage) (failoverOptions, error) {
 	var opts failoverOptions
 	if len(options) == 0 {
-		return opts, common.NewError("failover group has no options")
+		return opts, errors.New("failover group has no options")
 	}
 	if err := json.Unmarshal(options, &opts); err != nil {
 		return opts, err
@@ -54,7 +52,7 @@ func parseFailoverOptions(options json.RawMessage) (failoverOptions, error) {
 	switch opts.Failover.AllDownPolicy {
 	case "", AllDownPolicyHoldCurrent, AllDownPolicyBlock, AllDownPolicyDirect:
 	default:
-		return opts, common.NewError("invalid failover all-down policy")
+		return opts, errors.New("invalid failover all-down policy")
 	}
 	return opts, nil
 }
@@ -121,8 +119,8 @@ func (o failoverOptions) finalTag(directTag string) string {
 	}
 }
 
-// FailoverGroup is the manager-facing view of a persisted failover outbound.
-type FailoverGroup struct {
+// Group is the executable view of a stored failover declaration.
+type Group struct {
 	Tag           string
 	Members       []string
 	FinalTag      string
@@ -133,51 +131,40 @@ type FailoverGroup struct {
 	Enabled       bool
 }
 
-// LoadFailoverGroups fails closed if persisted failover metadata is malformed;
-// silently omitting a group would make runtime routing diverge from storage.
-func LoadFailoverGroups(db *gorm.DB) ([]FailoverGroup, error) {
-	var rows []model.Outbound
-	if err := db.Model(model.Outbound{}).Where("type = ?", FailoverType).Find(&rows).Error; err != nil {
-		return nil, err
+// DecodeGroup prepares a persisted group for local execution. Broken persisted
+// rows fail closed; callers must not silently remove them from configuration.
+func DecodeGroup(tag string, raw json.RawMessage, directTag string) (Group, error) {
+	opts, err := parseFailoverOptions(raw)
+	if err != nil {
+		return Group{}, fmt.Errorf("decode stored failover outbound %q: %w", tag, err)
 	}
-	groups := make([]FailoverGroup, 0, len(rows))
-	directTag := DirectFallbackTag(db)
-	for _, row := range rows {
-		opts, err := parseFailoverOptions(row.Options)
-		if err != nil {
-			return nil, fmt.Errorf("decode stored failover outbound %q: %w", row.Tag, err)
-		}
-		if len(opts.Outbounds) == 0 {
-			return nil, fmt.Errorf("stored failover outbound %q has no members", row.Tag)
-		}
-		groups = append(groups, FailoverGroup{
-			Tag:           row.Tag,
-			Members:       append([]string(nil), opts.Outbounds...),
-			FinalTag:      strings.TrimSpace(opts.finalTag(directTag)),
-			AllDownPolicy: opts.Failover.AllDownPolicy,
-			ProbeTarget:   opts.Failover.target(),
-			Interval:      opts.Failover.interval(),
-			Hysteresis:    opts.Failover.hysteresis(),
-			Enabled:       opts.Failover.enabled(),
-		})
+	if len(opts.Outbounds) == 0 {
+		return Group{}, fmt.Errorf("stored failover outbound %q has no members", tag)
 	}
-	return groups, nil
+	return Group{Tag: tag, Members: opts.Outbounds, FinalTag: strings.TrimSpace(opts.finalTag(directTag)),
+		AllDownPolicy: opts.Failover.AllDownPolicy, ProbeTarget: opts.Failover.target(), Interval: opts.Failover.interval(),
+		Hysteresis: opts.Failover.hysteresis(), Enabled: opts.Failover.enabled()}, nil
 }
 
-// DirectFallbackTag returns a deterministic direct outbound tag, preferring
-// the conventional seeded tag.
-func DirectFallbackTag(db *gorm.DB) string {
-	var tags []string
-	if err := db.Model(model.Outbound{}).Where("type = ?", "direct").Order("tag").Pluck("tag", &tags).Error; err != nil {
-		return ""
+// FinalTag projects the possible final target without loading or running a group.
+func FinalTag(raw json.RawMessage, directTag string) (string, error) {
+	opts, err := parseFailoverOptions(raw)
+	if err != nil {
+		return "", err
 	}
-	for _, tag := range tags {
+	return opts.finalTag(directTag), nil
+}
+
+// PreferredDirectTag uses the conventional seed, then the first tag in the
+// source's stable ordering. An empty catalog retains the conventional value.
+func PreferredDirectTag(sortedTags []string) string {
+	for _, tag := range sortedTags {
 		if tag == DirectTag {
-			return DirectTag
+			return tag
 		}
 	}
-	if len(tags) == 0 {
+	if len(sortedTags) == 0 {
 		return DirectTag
 	}
-	return tags[0]
+	return sortedTags[0]
 }

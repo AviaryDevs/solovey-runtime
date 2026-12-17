@@ -1,97 +1,87 @@
-package runtime
+package failover
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
-
-	"github.com/AviaryDevs/solovey-backend/realtime"
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	dbsqlite "github.com/AviaryDevs/solovey-backend/storage/sqlite"
-	coreruntime "github.com/AviaryDevs/solovey-runtime/core/runtime"
-	entityoutbounds "github.com/AviaryDevs/solovey-ui/internal/entities/outbounds"
-	logger "github.com/AviaryDevs/solovey-ui/logger"
-	"github.com/AviaryDevs/solovey-ui/service"
-	"github.com/AviaryDevs/solovey-ui/service/failover"
 )
 
-const failoverProbeConcurrency = 4
+const probeConcurrency = 4
 
-type failoverGroupState struct {
-	lastProbe   time.Time
-	lastAllDown bool
-	health      map[string]failover.MemberHealth
+type groupState struct {
+	lastProbe            time.Time
+	lastAllDown, probing bool
+	health               map[string]MemberHealth
 }
 
-type FailoverJob struct {
-	service.ConfigService
-	ctx context.Context
-
+// Monitor owns consecutive health, the per-group probe interval, and edge
+// detection. It starts no background job; consumers schedule admitted ticks.
+type Monitor struct {
 	mu     sync.Mutex
-	states map[string]*failoverGroupState
+	states map[string]*groupState
 	now    func() time.Time
-
-	probe        func(context.Context, string, string) bool
-	switchMember func(string, string) error
-	activeMember func(string) (string, bool)
 }
 
-func NewFailoverJob(contexts ...context.Context) *FailoverJob {
-	ctx := context.Background()
-	if len(contexts) > 0 && contexts[0] != nil {
-		ctx = contexts[0]
+func NewMonitor(now func() time.Time) *Monitor {
+	if now == nil {
+		now = time.Now
 	}
-	return &FailoverJob{ctx: ctx, states: make(map[string]*failoverGroupState), now: time.Now}
+	return &Monitor{states: map[string]*groupState{}, now: now}
 }
 
-func (j *FailoverJob) Run() {
-	if err := j.context().Err(); err != nil {
-		return
-	}
-	db := dbsqlite.DB()
-	if db == nil {
-		return
-	}
-	groups, err := entityoutbounds.LoadFailoverGroups(db)
-	if err != nil {
-		logger.Warning("failover: load groups: ", err)
-		return
-	}
-	if len(groups) == 0 {
-		return
-	}
-	core := service.DefaultRuntime().Core()
-	if core == nil || !core.IsRunning() {
-		return
-	}
-	directTag := entityoutbounds.DirectFallbackTag(db)
-	for _, group := range groups {
-		j.runGroup(core, group, directTag)
-	}
+// Ports bind admitted probes and current runtime selector operations. Sample
+// is an optional synchronous observation hook, called before any switch. It
+// receives a copy so an observation sink cannot influence selection.
+type Ports struct {
+	Probe  func(context.Context, string, string) bool
+	Active func(string) (string, bool)
+	Select func(string, string) error
+	Sample func(map[string]MemberHealth)
 }
 
-func (j *FailoverJob) runGroup(core *coreruntime.Core, group entityoutbounds.FailoverGroup, directTag string) {
-	if !group.Enabled || len(group.Members) == 0 {
-		return
-	}
+type Observation struct {
+	Active      string
+	Snapshot    map[string]MemberHealth
+	Decision    Decision
+	AllDownEdge bool
+}
 
-	j.mu.Lock()
-	state := j.states[group.Tag]
+// Tick evaluates one due, enabled group. false means no probe or other side
+// effect occurred. A refused switch retains the prior active member and does
+// not consume an alert edge. An overlapping tick for the same group is inert.
+func (m *Monitor) Tick(ctx context.Context, group Group, directTag string, ports Ports) (Observation, bool, error) {
+	if m == nil || ctx == nil || ctx.Err() != nil || !group.Enabled || len(group.Members) == 0 ||
+		ports.Probe == nil || ports.Active == nil || ports.Select == nil {
+		return Observation{}, false, nil
+	}
+	m.mu.Lock()
+	if m.states == nil {
+		m.states = make(map[string]*groupState)
+	}
+	now := m.now
+	if now == nil {
+		now = time.Now
+	}
+	state := m.states[group.Tag]
 	if state == nil {
-		state = &failoverGroupState{health: make(map[string]failover.MemberHealth)}
-		j.states[group.Tag] = state
+		state = &groupState{health: map[string]MemberHealth{}}
+		m.states[group.Tag] = state
 	}
-	due := state.lastProbe.IsZero() || j.now().Sub(state.lastProbe) >= group.Interval
-	j.mu.Unlock()
+	due := !state.probing && (state.lastProbe.IsZero() || now().Sub(state.lastProbe) >= group.Interval)
+	if due {
+		state.probing = true
+	}
+	m.mu.Unlock()
 	if !due {
-		return
+		return Observation{}, false, nil
 	}
+	defer func() { m.mu.Lock(); state.probing = false; m.mu.Unlock() }()
 
-	results := j.probeMembers(group)
-	j.mu.Lock()
-	for _, member := range group.Members {
+	results := probeMembers(ctx, group, ports.Probe)
+	for i, member := range group.Members {
 		health := state.health[member]
-		if results[member] {
+		if results[i] {
 			health.ConsecutiveUp++
 			health.ConsecutiveDown = 0
 		} else {
@@ -100,162 +90,58 @@ func (j *FailoverJob) runGroup(core *coreruntime.Core, group entityoutbounds.Fai
 		}
 		state.health[member] = health
 	}
-	state.lastProbe = j.now()
-	snapshot := make(map[string]failover.MemberHealth, len(state.health))
-	for tag, health := range state.health {
-		snapshot[tag] = health
+	m.mu.Lock()
+	state.lastProbe = now()
+	m.mu.Unlock()
+	snapshot := copyHealth(state.health)
+	if ports.Sample != nil {
+		ports.Sample(copyHealth(snapshot))
 	}
-	j.mu.Unlock()
-
-	j.persistState(group, snapshot)
-	current, _ := j.active(core, group.Tag)
-	fallback := ""
-	if group.FinalTag != "" {
-		fallback = group.FinalTag
-	} else if group.AllDownPolicy == "" && directTag != "" && !memberListContains(group.Members, directTag) {
+	current, _ := ports.Active(group.Tag)
+	fallback := group.FinalTag
+	if fallback == "" && group.AllDownPolicy == "" && !slices.Contains(group.Members, directTag) {
 		fallback = directTag
 	}
-	decision := failover.SelectMember(failover.DecisionInput{
-		Members:        group.Members,
-		Health:         snapshot,
-		Current:        current,
-		Hysteresis:     group.Hysteresis,
-		DirectFallback: fallback,
-		AllDownPolicy:  group.AllDownPolicy,
-	})
-	active := current
+	decision := SelectMember(DecisionInput{Members: group.Members, Health: snapshot, Current: current, Hysteresis: group.Hysteresis,
+		DirectFallback: fallback, AllDownPolicy: group.AllDownPolicy})
+	result := Observation{Active: current, Snapshot: snapshot, Decision: decision}
 	if decision.ShouldSwitch {
-		if err := j.switchTo(core, group.Tag, decision.Target); err != nil {
-			logger.Warning("failover: switch ", group.Tag, " -> ", decision.Target, ": ", err)
-			j.publishLiveStatus(group, snapshot, active, decision.AllDown)
-			return
+		if err := ports.Select(group.Tag, decision.Target); err != nil {
+			return result, true, err
 		}
-		active = decision.Target
-		logger.Info("failover: group ", group.Tag, " -> ", decision.Target, " (", decision.Reason, ")")
+		result.Active = decision.Target
 	}
-	j.publishLiveStatus(group, snapshot, active, decision.AllDown)
-	if j.recordAllDownEdge(group.Tag, decision.AllDown) {
-		j.alertAllDown(group)
-	}
+	result.AllDownEdge = state.recordAllDownEdge(decision.AllDown)
+	return result, true, nil
 }
 
-func (j *FailoverJob) recordAllDownEdge(groupTag string, allDown bool) bool {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	state := j.states[groupTag]
-	if state == nil {
-		state = &failoverGroupState{health: make(map[string]failover.MemberHealth)}
-		j.states[groupTag] = state
-	}
-	wasAllDown := state.lastAllDown
-	state.lastAllDown = allDown
-	return allDown && !wasAllDown
+func (s *groupState) recordAllDownEdge(allDown bool) bool {
+	edge := allDown && !s.lastAllDown
+	s.lastAllDown = allDown
+	return edge
 }
 
-func (j *FailoverJob) publishLiveStatus(group entityoutbounds.FailoverGroup, snapshot map[string]failover.MemberHealth, active string, allDown bool) {
-	entry := failover.StatusEntry{
-		Tag:     group.Tag,
-		Active:  active,
-		AllDown: allDown,
-		Members: make([]failover.MemberStatus, 0, len(group.Members)),
+func copyHealth(in map[string]MemberHealth) map[string]MemberHealth {
+	out := make(map[string]MemberHealth, len(in))
+	for tag, health := range in {
+		out[tag] = health
 	}
-	for priority, member := range group.Members {
-		entry.Members = append(entry.Members, failover.MemberStatus{
-			Tag:      member,
-			Healthy:  snapshot[member].ConsecutiveUp >= 1,
-			Priority: priority,
-		})
-	}
-	realtime.Publish(realtime.TopicFailoverStatus, entry)
+	return out
 }
 
-func (j *FailoverJob) alertAllDown(group entityoutbounds.FailoverGroup) {
-	logger.Warning("failover: all members down for group ", group.Tag)
-	if err := (&service.AuditService{}).Record(service.AuditEvent{
-		Actor:    "system",
-		Event:    "failover_all_down",
-		Resource: "outbound",
-		Severity: service.AuditSeverityWarn,
-		Details:  map[string]any{"group": group.Tag, "members": group.Members},
-	}); err != nil {
-		logger.Warning("failover: all-down audit: ", err)
-	}
-	realtime.Publish(realtime.TopicCoreState, map[string]any{
-		"warning": "failover_all_down",
-		"group":   group.Tag,
-	})
-}
-
-func (j *FailoverJob) probeMembers(group entityoutbounds.FailoverGroup) map[string]bool {
-	results := make(map[string]bool, len(group.Members))
-	var mu sync.Mutex
-	var wait sync.WaitGroup
-	sem := make(chan struct{}, failoverProbeConcurrency)
-	ctx, cancel := context.WithTimeout(j.context(), group.Interval)
+func probeMembers(ctx context.Context, group Group, probe func(context.Context, string, string) bool) []bool {
+	ctx, cancel := context.WithTimeout(ctx, group.Interval)
 	defer cancel()
-	for _, member := range group.Members {
-		wait.Add(1)
-		go func(tag string) {
-			defer wait.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			var healthy bool
-			if j.probe != nil {
-				healthy = j.probe(ctx, tag, group.ProbeTarget)
-			} else {
-				healthy = j.ConfigService.CheckOutboundWithSource(ctx, tag, group.ProbeTarget, coreruntime.ProbeSourceFailover).OK
+	results := make([]bool, len(group.Members))
+	workers := min(probeConcurrency, len(results))
+	var wait sync.WaitGroup
+	for worker := range workers {
+		wait.Go(func() {
+			for i := worker; i < len(results); i += workers {
+				results[i] = probe(ctx, group.Members[i], group.ProbeTarget)
 			}
-			mu.Lock()
-			results[tag] = healthy
-			mu.Unlock()
-		}(member)
+		})
 	}
 	wait.Wait()
 	return results
-}
-
-func (j *FailoverJob) context() context.Context {
-	if j != nil && j.ctx != nil {
-		return j.ctx
-	}
-	return context.Background()
-}
-
-func (j *FailoverJob) active(core *coreruntime.Core, groupTag string) (string, bool) {
-	if j.activeMember != nil {
-		return j.activeMember(groupTag)
-	}
-	return core.GroupNow(groupTag)
-}
-
-func (j *FailoverJob) switchTo(core *coreruntime.Core, groupTag, memberTag string) error {
-	if j.switchMember != nil {
-		return j.switchMember(groupTag, memberTag)
-	}
-	return core.SelectGroupMember(groupTag, memberTag)
-}
-
-func (j *FailoverJob) persistState(group entityoutbounds.FailoverGroup, snapshot map[string]failover.MemberHealth) {
-	states := make([]model.FailoverMemberState, 0, len(group.Members))
-	lastProbeAt := j.now().Unix()
-	for _, member := range group.Members {
-		health := snapshot[member]
-		states = append(states, model.FailoverMemberState{
-			GroupTag: group.Tag, MemberTag: member,
-			Healthy: health.ConsecutiveUp >= 1, ConsecUp: health.ConsecutiveUp,
-			ConsecDown: health.ConsecutiveDown, LastProbeAt: lastProbeAt,
-		})
-	}
-	if err := failover.WriteMemberStates(dbsqlite.DB(), states); err != nil {
-		logger.Warning("failover: persist state: ", err)
-	}
-}
-
-func memberListContains(members []string, tag string) bool {
-	for _, member := range members {
-		if member == tag {
-			return true
-		}
-	}
-	return false
 }

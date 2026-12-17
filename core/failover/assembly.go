@@ -1,19 +1,18 @@
-package outbounds
+package failover
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
-
-	entitytypes "github.com/AviaryDevs/solovey-backend/entityidentity"
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	"github.com/AviaryDevs/solovey-ui/util/common"
 )
 
 func failoverRejectOutboundConfig() json.RawMessage {
 	return json.RawMessage(`{"type":"block","tag":"` + FailoverRejectOutboundTag + `"}`)
 }
 
-func isFailoverRejectSupportConfig(config json.RawMessage) bool {
+// IsRejectSupport reports whether a generated outbound is the canonical transient block.
+func IsRejectSupport(config json.RawMessage) bool {
 	var payload struct {
 		Type string `json:"type"`
 		Tag  string `json:"tag"`
@@ -24,36 +23,26 @@ func isFailoverRejectSupportConfig(config json.RawMessage) bool {
 	return payload.Type == "block" && payload.Tag == FailoverRejectOutboundTag
 }
 
-// AssembleFailoverForCore turns panel-only failover metadata into the selector
-// schema accepted by sing-box.
-func AssembleFailoverForCore(outbound model.Outbound, directTag string) (json.RawMessage, error) {
-	configs, err := AssembleFailoverOutboundsForCore(outbound, directTag)
-	if err != nil {
-		return nil, err
-	}
-	return configs[len(configs)-1], nil
-}
-
-// AssembleFailoverOutboundsForCore returns every runtime outbound required by
-// the panel-level failover group. The last element is always the selector that
+// AssembleOutbounds returns every runtime outbound required by
+// a failover group. The last element is always the selector that
 // represents the saved failover row; preceding elements are support outbounds
 // that exist only in generated sing-box configs.
-func AssembleFailoverOutboundsForCore(outbound model.Outbound, directTag string) ([]json.RawMessage, error) {
-	opts, err := parseFailoverOptions(outbound.Options)
+func AssembleOutbounds(tag string, raw json.RawMessage, directTag string) ([]json.RawMessage, error) {
+	opts, err := parseFailoverOptions(raw)
 	if err != nil {
 		return nil, err
 	}
 	if len(opts.Outbounds) == 0 {
-		return nil, common.NewErrorf("failover group %q has no members", outbound.Tag)
+		return nil, fmt.Errorf("failover group %q has no members", tag)
 	}
 	members := append([]string(nil), opts.Outbounds...)
 	finalTag := strings.TrimSpace(opts.finalTag(directTag))
-	if finalTag != "" && !contains(members, finalTag) {
+	if finalTag != "" && !slices.Contains(members, finalTag) {
 		members = append(members, finalTag)
 	}
 	selector := map[string]any{
-		"type":      entitytypes.RuntimeType("outbounds", FailoverType),
-		"tag":       outbound.Tag,
+		"type":      "selector",
+		"tag":       tag,
 		"outbounds": members,
 		"default":   opts.Outbounds[0],
 	}
@@ -68,13 +57,4 @@ func AssembleFailoverOutboundsForCore(outbound model.Outbound, directTag string)
 		return []json.RawMessage{failoverRejectOutboundConfig(), selectorJSON}, nil
 	}
 	return []json.RawMessage{selectorJSON}, nil
-}
-
-func contains(values []string, value string) bool {
-	for _, item := range values {
-		if item == value {
-			return true
-		}
-	}
-	return false
 }

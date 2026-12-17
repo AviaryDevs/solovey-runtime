@@ -1,4 +1,6 @@
-package coreinboundcontrol
+// Package inboundshape projects configured and effective Core inbounds onto
+// secret-free local capability facts. It owns no credentials or persistence.
+package inboundshape
 
 import (
 	"context"
@@ -8,7 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
+	contract "github.com/AviaryDevs/solovey-host/coreruntime/inboundcontrol"
+	"github.com/AviaryDevs/solovey-runtime/config/semanticjson"
+	"github.com/AviaryDevs/solovey-runtime/core/inboundcapability"
 	coreregistry "github.com/AviaryDevs/solovey-runtime/core/registry"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/auth"
@@ -22,77 +26,93 @@ type ExactEffectiveInboundReader interface {
 	LookupInboundExact(tag string) (runtimeAvailable bool, inboundType, inboundTag, optionsDigest string, managerGeneration uint64, present bool)
 }
 
-func buildSnapshot(inbound model.Inbound, tlsReferenceCount int64, identity CoreRuntimeIdentityV1, effectiveReader EffectiveInboundReader, principalCounts ...int) InboundFallbackSnapshotV1 {
-	principalCount := 0
-	if len(principalCounts) != 0 && principalCounts[0] > 0 {
-		principalCount = principalCounts[0]
-	}
-	expectedRuntimeDigest := ""
-	if content, err := inbound.MarshalJSON(); err == nil {
-		expectedRuntimeDigest, _ = canonicalInboundOptionsDigest(context.Background(), content)
-	}
-	return buildSnapshotWithRuntimeDigest(inbound, tlsReferenceCount, identity, effectiveReader, principalCount, expectedRuntimeDigest)
+// Source includes the identities and raw options supplied by an admitted
+// persistence adapter, plus the complete configured provider JSON. The
+// credential-hydrated runtime digest is supplied separately; merely seeing
+// a configured tag in the live Core does not attest its semantics.
+type Source struct {
+	ID                    uint
+	Tag, Type             string
+	Options, Configured   json.RawMessage
+	TLSID                 uint
+	TLS                   *TLSRecord
+	TLSReferenceCount     int64
+	PrincipalCount        int
+	ExpectedRuntimeDigest string
 }
 
-func buildSnapshotWithRuntimeDigest(inbound model.Inbound, tlsReferenceCount int64, identity CoreRuntimeIdentityV1, effectiveReader EffectiveInboundReader, principalCount int, expectedRuntimeDigest string) InboundFallbackSnapshotV1 {
-	reasons := make([]ReasonCode, 0, 8)
-	resourceID := inboundResourceID(inbound.Id, inbound.Tag)
+type TLSRecord struct {
+	ID     uint
+	Server json.RawMessage
+}
+
+// CapabilityPolicy binds the product's exact provider qualification. Omission
+// never promotes a shape on an unverified provider to an admitted capability.
+type CapabilityPolicy struct {
+	ResolverRevision    string
+	RequireTLSReference bool
+	Verify              inboundcapability.IdentityVerifier
+}
+
+func Inspect(inbound Source, identity contract.CoreRuntimeIdentityV1, effectiveReader EffectiveInboundReader, policy CapabilityPolicy) contract.InboundFallbackSnapshotV1 {
+	reasons := make([]contract.ReasonCode, 0, 8)
+	resourceID := inboundResourceID(inbound.ID, inbound.Tag)
 	safeTag := safeTag(inbound.Tag)
 	if strings.TrimSpace(inbound.Tag) != "" && safeTag == "" {
-		reasons = append(reasons, ReasonTagUnsafe)
+		reasons = append(reasons, contract.ReasonTagUnsafe)
 	}
 	optionsContent := inbound.Options
 	if len(strings.TrimSpace(string(optionsContent))) == 0 {
 		optionsContent = json.RawMessage(`{}`)
 	}
-	optionsDigest, optionsErr := canonicalDigest(optionsContent)
+	optionsDigest, optionsErr := semanticjson.Digest(optionsContent)
 	if optionsErr != nil {
 		optionsDigest = digestBytes(optionsContent)
-		reasons = append(reasons, ReasonInboundOptionsMalformed)
+		reasons = append(reasons, contract.ReasonInboundOptionsMalformed)
 	}
 
-	snapshot := InboundFallbackSnapshotV1{
-		Schema: InboundSnapshotSchemaV1, InboundDatabaseID: inbound.Id, ResourceID: resourceID,
-		Tag: safeTag, Type: normalizeType(inbound.Type), InboundOptionsDigest: optionsDigest,
-		RuntimeIdentityRevision: identity.IdentityRevision, CapabilityResolverRevision: CapabilityResolverRevisionV1,
-		TLSReferenceCount: tlsReferenceCount,
+	snapshot := contract.InboundFallbackSnapshotV1{
+		Schema: contract.InboundSnapshotSchemaV1, InboundDatabaseID: inbound.ID, ResourceID: resourceID,
+		Tag: safeTag, Type: NormalizeType(inbound.Type), InboundOptionsDigest: optionsDigest,
+		RuntimeIdentityRevision: identity.IdentityRevision, CapabilityResolverRevision: policy.ResolverRevision,
+		TLSReferenceCount: inbound.TLSReferenceCount,
 	}
-	if inbound.TlsId != 0 {
-		snapshot.TLSRecordDatabaseID = inbound.TlsId
-		snapshot.TLSResourceID = "core:tls:" + strconv.FormatUint(uint64(inbound.TlsId), 10)
+	if inbound.TLSID != 0 {
+		snapshot.TLSRecordDatabaseID = inbound.TLSID
+		snapshot.TLSResourceID = "core:tls:" + strconv.FormatUint(uint64(inbound.TLSID), 10)
 		snapshot.TLS.Referenced = true
-		if inbound.Tls == nil {
-			reasons = append(reasons, ReasonTLSReferenceMissing)
+		if inbound.TLS == nil {
+			reasons = append(reasons, contract.ReasonTLSReferenceMissing)
 		} else {
-			if inbound.Tls.Id != inbound.TlsId {
-				reasons = append(reasons, ReasonTLSReferenceMismatch)
+			if inbound.TLS.ID != inbound.TLSID {
+				reasons = append(reasons, contract.ReasonTLSReferenceMismatch)
 			}
-			tlsContent := inbound.Tls.Server
-			tlsDigest, tlsErr := canonicalDigest(tlsContent)
+			tlsContent := inbound.TLS.Server
+			tlsDigest, tlsErr := semanticjson.Digest(tlsContent)
 			if tlsErr != nil {
 				tlsDigest = digestBytes(tlsContent)
-				reasons = append(reasons, ReasonTLSOptionsMalformed)
+				reasons = append(reasons, contract.ReasonTLSOptionsMalformed)
 			}
 			snapshot.TLSOptionsDigest = tlsDigest
 		}
-	} else if inbound.Tls != nil {
-		reasons = append(reasons, ReasonTLSReferenceMismatch)
+	} else if inbound.TLS != nil {
+		reasons = append(reasons, contract.ReasonTLSReferenceMismatch)
 	}
 
-	shapeKnown := optionsErr == nil && !containsReason(reasons, ReasonTLSReferenceMissing) &&
-		!containsReason(reasons, ReasonTLSReferenceMismatch) && !containsReason(reasons, ReasonTLSOptionsMalformed)
+	shapeKnown := optionsErr == nil && !containsReason(reasons, contract.ReasonTLSReferenceMissing) &&
+		!containsReason(reasons, contract.ReasonTLSReferenceMismatch) && !containsReason(reasons, contract.ReasonTLSOptionsMalformed)
 	if shapeKnown {
-		if err := populateTypedShapes(&snapshot, inbound); err != nil {
+		if err := populateTypedShapes(&snapshot, inbound.Configured); err != nil {
 			shapeKnown = false
-			reasons = append(reasons, ReasonInboundShapeUnknown)
+			reasons = append(reasons, contract.ReasonInboundShapeUnknown)
 		}
-		if snapshot.TLS.Enabled && !snapshot.TLS.Referenced {
+		if policy.RequireTLSReference && snapshot.TLS.Enabled && !snapshot.TLS.Referenced {
 			shapeKnown = false
-			reasons = append(reasons, ReasonTLSReferenceMismatch)
+			reasons = append(reasons, contract.ReasonTLSReferenceMismatch)
 		}
 	}
-	if snapshot.Authentication.Count < principalCount {
-		snapshot.Authentication.Count = principalCount
+	if snapshot.Authentication.Count < inbound.PrincipalCount {
+		snapshot.Authentication.Count = inbound.PrincipalCount
 	}
 	if snapshot.Authentication.Count > 0 {
 		snapshot.Authentication.Known, snapshot.Authentication.Expected = true, true
@@ -109,30 +129,27 @@ func buildSnapshotWithRuntimeDigest(inbound model.Inbound, tlsReferenceCount int
 		snapshot.Listener.Network = listenerNetworkForType(snapshot.Type)
 	}
 	if snapshot.Listener.Network == "unknown" {
-		reasons = append(reasons, ReasonListenerNetworkUnknown)
+		reasons = append(reasons, contract.ReasonListenerNetworkUnknown)
 	}
 	if snapshot.Listener.Port == 0 {
-		reasons = append(reasons, ReasonListenerPortInvalid)
+		reasons = append(reasons, contract.ReasonListenerPortInvalid)
 	}
-	snapshot.Effective = effectiveInbound(inbound.Tag, snapshot.Type, expectedRuntimeDigest, effectiveReader)
-	snapshot.ConfigurationRevision = configurationRevision(snapshot, inbound.Tag, expectedRuntimeDigest)
-	snapshot.Capability = ResolveNativeFallbackCapabilityV1(CapabilityInputV1{
+	snapshot.Effective = effectiveInbound(inbound.Tag, snapshot.Type, inbound.ExpectedRuntimeDigest, effectiveReader)
+	snapshot.ConfigurationRevision = configurationRevision(snapshot, inbound.Tag, inbound.ExpectedRuntimeDigest)
+	snapshot.Capability = inboundcapability.ResolveNativeFallbackCapabilityV1(contract.CapabilityInputV1{
 		Runtime: identity, ShapeKnown: shapeKnown, InboundType: snapshot.Type, Listener: snapshot.Listener,
 		TLS: snapshot.TLS, Transport: snapshot.Transport, Multiplex: snapshot.Multiplex,
 		DefaultFallback: snapshot.DefaultFallback, ALPNFallbacks: snapshot.ALPNFallbacks,
-	})
-	snapshot.ReasonCodes = normalizedReasons(append(reasons, snapshot.Capability.ReasonCodes...))
+	}, policy.Verify)
+	snapshot.Capability.CapabilityResolverRevision = policy.ResolverRevision
+	snapshot.ReasonCodes = NormalizeReasons(append(reasons, snapshot.Capability.ReasonCodes...))
 	return snapshot
 }
 
-func populateTypedShapes(snapshot *InboundFallbackSnapshotV1, inbound model.Inbound) error {
-	content, err := inbound.MarshalJSON()
-	if err != nil {
-		return err
-	}
+func populateTypedShapes(snapshot *contract.InboundFallbackSnapshotV1, content []byte) error {
 	ctx := coreregistry.Context(context.Background())
 	var parsed option.Inbound
-	if err = parsed.UnmarshalJSONContext(ctx, content); err != nil {
+	if err := parsed.UnmarshalJSONContext(ctx, content); err != nil {
 		return err
 	}
 	wrapper, ok := parsed.Options.(option.ListenOptionsWrapper)
@@ -159,24 +176,24 @@ func populateTypedShapes(snapshot *InboundFallbackSnapshotV1, inbound model.Inbo
 
 	switch typed := parsed.Options.(type) {
 	case *option.RedirectInboundOptions:
-		snapshot.Interception = InterceptionShapeV1{
+		snapshot.Interception = contract.InterceptionShapeV1{
 			Candidate: true, Kind: "redirect", EffectiveNetworks: []string{"tcp"}, LinuxOnly: true,
 			OriginalDestinationMechanism: "SO_ORIGINAL_DST", OriginalDestinationPreserved: true,
 			SourcePreserved: true,
 		}
 	case *option.TProxyInboundOptions:
-		snapshot.Interception = InterceptionShapeV1{
+		snapshot.Interception = contract.InterceptionShapeV1{
 			Candidate: true, Kind: "tproxy", EffectiveNetworks: exactStrings(typed.Network.Build()), LinuxOnly: true,
 			TransparentSocketRequired: true, OriginalDestinationMechanism: "IP_TRANSPARENT_RECVORIGDSTADDR",
 			OriginalDestinationPreserved: true, SourcePreserved: true, PolicyRoutingRequired: true,
 			BoundedUDPFlowState: containsString(typed.Network.Build(), "udp"),
 		}
 	case *option.SocksInboundOptions:
-		snapshot.Authentication = AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
+		snapshot.Authentication = contract.AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
 		snapshot.LocalProxy = localProxyShape(snapshot.Type, typed.Users, nil, false)
 		snapshot.UDPTransport = proxyAssociationShape(snapshot.Type)
 	case *option.HTTPMixedInboundOptions:
-		snapshot.Authentication = AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
+		snapshot.Authentication = contract.AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
 		snapshot.LocalProxy = localProxyShape(snapshot.Type, typed.Users, typed.TLS, typed.SetSystemProxy)
 		if err := populateTLSShape(&snapshot.TLS, typed.TLS); err != nil {
 			return err
@@ -189,31 +206,31 @@ func populateTypedShapes(snapshot *InboundFallbackSnapshotV1, inbound model.Inbo
 		if strings.TrimSpace(typed.Password) != "" {
 			count++
 		}
-		snapshot.Authentication = AuthenticationShapeV1{Known: true, Expected: count > 0, Count: count}
+		snapshot.Authentication = contract.AuthenticationShapeV1{Known: true, Expected: count > 0, Count: count}
 		snapshot.UDPTransport = networkTransportShape(typed.Network.Build(), "PLAIN_UDP", true)
 	case *option.NaiveInboundOptions:
-		snapshot.Authentication = AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
+		snapshot.Authentication = contract.AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
 		if err := populateTLSShape(&snapshot.TLS, typed.TLS); err != nil {
 			return err
 		}
 		snapshot.UDPTransport = networkTransportShape(typed.Network.Build(), "QUIC_NATIVE", true)
 		snapshot.UDPTransport.ProtocolOwnedMigration, snapshot.UDPTransport.ProtocolOwnedCID = true, true
 	case *option.HysteriaInboundOptions:
-		snapshot.Authentication = AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
+		snapshot.Authentication = contract.AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
 		if err := populateTLSShape(&snapshot.TLS, typed.TLS); err != nil {
 			return err
 		}
 		snapshot.UDPTransport = networkTransportShape([]string{"udp"}, "QUIC_NATIVE", true)
 		snapshot.UDPTransport.ProtocolOwnedMigration, snapshot.UDPTransport.ProtocolOwnedCID = true, true
 	case *option.Hysteria2InboundOptions:
-		snapshot.Authentication = AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
+		snapshot.Authentication = contract.AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
 		if err := populateTLSShape(&snapshot.TLS, typed.TLS); err != nil {
 			return err
 		}
 		snapshot.UDPTransport = networkTransportShape([]string{"udp"}, "QUIC_NATIVE", true)
 		snapshot.UDPTransport.ProtocolOwnedMigration, snapshot.UDPTransport.ProtocolOwnedCID = true, true
 	case *option.TUICInboundOptions:
-		snapshot.Authentication = AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
+		snapshot.Authentication = contract.AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
 		if err := populateTLSShape(&snapshot.TLS, typed.TLS); err != nil {
 			return err
 		}
@@ -224,7 +241,7 @@ func populateTypedShapes(snapshot *InboundFallbackSnapshotV1, inbound model.Inbo
 		if err := populateCommonShapes(snapshot, typed.TLS, typed.Transport, typed.Multiplex); err != nil {
 			return err
 		}
-		snapshot.Authentication = AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
+		snapshot.Authentication = contract.AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
 		if typed.Transport != nil && strings.EqualFold(strings.TrimSpace(typed.Transport.Type), "quic") {
 			snapshot.UDPTransport = networkTransportShape([]string{"udp"}, "QUIC_V2RAY_TRANSPORT", true)
 			snapshot.UDPTransport.ProtocolOwnedMigration, snapshot.UDPTransport.ProtocolOwnedCID = true, true
@@ -233,7 +250,7 @@ func populateTypedShapes(snapshot *InboundFallbackSnapshotV1, inbound model.Inbo
 		if err := populateCommonShapes(snapshot, typed.TLS, typed.Transport, typed.Multiplex); err != nil {
 			return err
 		}
-		snapshot.Authentication = AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
+		snapshot.Authentication = contract.AuthenticationShapeV1{Known: true, Expected: len(typed.Users) > 0, Count: len(typed.Users)}
 		if typed.Transport != nil && strings.EqualFold(strings.TrimSpace(typed.Transport.Type), "quic") {
 			snapshot.UDPTransport = networkTransportShape([]string{"udp"}, "QUIC_V2RAY_TRANSPORT", true)
 			snapshot.UDPTransport.ProtocolOwnedMigration, snapshot.UDPTransport.ProtocolOwnedCID = true, true
@@ -251,12 +268,12 @@ func populateTypedShapes(snapshot *InboundFallbackSnapshotV1, inbound model.Inbo
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
-		snapshot.ALPNFallbacks = make([]ALPNFallbackShapeV1, 0, len(keys))
+		snapshot.ALPNFallbacks = make([]contract.ALPNFallbackShapeV1, 0, len(keys))
 		for _, key := range keys {
-			if !safeALPN(key) {
+			if !inboundcapability.ALPNNameValidV1(key) {
 				return errShapeUnknown
 			}
-			snapshot.ALPNFallbacks = append(snapshot.ALPNFallbacks, ALPNFallbackShapeV1{ALPN: key, Target: targetShape(typed.FallbackForALPN[key])})
+			snapshot.ALPNFallbacks = append(snapshot.ALPNFallbacks, contract.ALPNFallbackShapeV1{ALPN: key, Target: targetShape(typed.FallbackForALPN[key])})
 		}
 	default:
 		if tlsWrapper, ok := parsed.Options.(option.InboundTLSOptionsWrapper); ok {
@@ -268,13 +285,13 @@ func populateTypedShapes(snapshot *InboundFallbackSnapshotV1, inbound model.Inbo
 	return nil
 }
 
-func localProxyShape(inboundType string, users []auth.User, tlsOptions *option.InboundTLSOptions, systemProxy bool) LocalProxyShapeV1 {
-	inboundType = normalizeType(inboundType)
+func localProxyShape(inboundType string, users []auth.User, tlsOptions *option.InboundTLSOptions, systemProxy bool) contract.LocalProxyShapeV1 {
+	inboundType = NormalizeType(inboundType)
 	if inboundType != "socks" && inboundType != "http" && inboundType != "mixed" {
-		return LocalProxyShapeV1{}
+		return contract.LocalProxyShapeV1{}
 	}
-	shape := LocalProxyShapeV1{
-		Candidate: true, Authentication: AuthenticationShapeV1{Known: true, Expected: len(users) > 0, Count: len(users)},
+	shape := contract.LocalProxyShapeV1{
+		Candidate: true, Authentication: contract.AuthenticationShapeV1{Known: true, Expected: len(users) > 0, Count: len(users)},
 		SystemProxyKnown: true, SystemProxyEnabled: systemProxy, DependentUDPAssociation: inboundType == "socks" || inboundType == "mixed",
 	}
 	socks4Authenticated := false
@@ -305,7 +322,9 @@ func localProxyShape(inboundType string, users []auth.User, tlsOptions *option.I
 	return shape
 }
 
-func applyHydratedLocalProxyShape(snapshot *InboundFallbackSnapshotV1, content []byte) error {
+// ApplyHydratedLocalProxy updates only the shape derived from already admitted
+// credentials; no password or user name is retained in the observation.
+func ApplyHydratedLocalProxy(snapshot *contract.InboundFallbackSnapshotV1, content []byte) error {
 	if snapshot == nil || !snapshot.LocalProxy.Candidate {
 		return nil
 	}
@@ -332,7 +351,7 @@ func applyHydratedLocalProxyShape(snapshot *InboundFallbackSnapshotV1, content [
 	return nil
 }
 
-func finalizeLocalProxyShape(snapshot *InboundFallbackSnapshotV1) {
+func finalizeLocalProxyShape(snapshot *contract.InboundFallbackSnapshotV1) {
 	if snapshot == nil || !snapshot.LocalProxy.Candidate {
 		return
 	}
@@ -356,7 +375,7 @@ func finalizeLocalProxyShape(snapshot *InboundFallbackSnapshotV1) {
 	shape.Authentication.Revision = snapshot.Authentication.Revision
 	shape.TLSRevision = digestValue(struct {
 		Schema string
-		TLS    TLSShapeV1
+		TLS    contract.TLSShapeV1
 	}{"solovey-ui/local-proxy-tls/v1", shape.TLS})
 	shape.SystemProxyRevision = digestValue(struct {
 		Schema  string
@@ -365,7 +384,7 @@ func finalizeLocalProxyShape(snapshot *InboundFallbackSnapshotV1) {
 	}{"solovey-ui/local-proxy-system-proxy/v1", shape.SystemProxyKnown, shape.SystemProxyEnabled})
 }
 
-func finalizeInterceptionShape(snapshot *InboundFallbackSnapshotV1) {
+func finalizeInterceptionShape(snapshot *contract.InboundFallbackSnapshotV1) {
 	if snapshot == nil || !snapshot.Interception.Candidate {
 		return
 	}
@@ -377,7 +396,7 @@ func finalizeInterceptionShape(snapshot *InboundFallbackSnapshotV1) {
 	}{"solovey-ui/interception-effective-networks/v1", shape.EffectiveNetworks})
 	shape.SemanticRevision = digestValue(struct {
 		Schema string
-		Shape  InterceptionShapeV1
+		Shape  contract.InterceptionShapeV1
 	}{"solovey-ui/core-interception-shape/v1", interceptionRevisionInput(*shape)})
 	switch strings.Join(shape.EffectiveNetworks, ",") {
 	case "tcp":
@@ -391,7 +410,7 @@ func finalizeInterceptionShape(snapshot *InboundFallbackSnapshotV1) {
 	}
 }
 
-func interceptionRevisionInput(value InterceptionShapeV1) InterceptionShapeV1 {
+func interceptionRevisionInput(value contract.InterceptionShapeV1) contract.InterceptionShapeV1 {
 	value.SemanticRevision = ""
 	return value
 }
@@ -405,8 +424,8 @@ func containsString(values []string, target string) bool {
 	return false
 }
 
-func networkTransportShape(networks []string, class string, direct bool) UDPTransportShapeV2 {
-	result := UDPTransportShapeV2{Class: class, DirectSocketActionable: direct}
+func networkTransportShape(networks []string, class string, direct bool) contract.UDPTransportShapeV2 {
+	result := contract.UDPTransportShapeV2{Class: class, DirectSocketActionable: direct}
 	seen := map[string]bool{}
 	for _, network := range networks {
 		network = strings.ToLower(strings.TrimSpace(network))
@@ -425,18 +444,18 @@ func networkTransportShape(networks []string, class string, direct bool) UDPTran
 	return result
 }
 
-func proxyAssociationShape(inboundType string) UDPTransportShapeV2 {
-	return UDPTransportShapeV2{EffectiveNetworks: []string{"tcp"}, Class: "PROXY_UDP_ASSOCIATION", DependentAssociation: true, DirectSocketActionable: false,
-		ReasonCodes: []ReasonCode{ReasonProtocolOutOfScope}}
+func proxyAssociationShape(inboundType string) contract.UDPTransportShapeV2 {
+	return contract.UDPTransportShapeV2{EffectiveNetworks: []string{"tcp"}, Class: "PROXY_UDP_ASSOCIATION", DependentAssociation: true, DirectSocketActionable: false,
+		ReasonCodes: []contract.ReasonCode{contract.ReasonProtocolOutOfScope}}
 }
 
-func finalizeUDPTransportShape(snapshot *InboundFallbackSnapshotV1, identity CoreRuntimeIdentityV1) {
+func finalizeUDPTransportShape(snapshot *contract.InboundFallbackSnapshotV1, identity contract.CoreRuntimeIdentityV1) {
 	shape := &snapshot.UDPTransport
 	if len(shape.EffectiveNetworks) == 0 {
 		shape.EffectiveNetworks = []string{"tcp"}
 		shape.Class = "UNSUPPORTED"
 		shape.DirectSocketActionable = false
-		shape.ReasonCodes = normalizedReasons(append(shape.ReasonCodes, ReasonInboundTypeUnsupported))
+		shape.ReasonCodes = NormalizeReasons(append(shape.ReasonCodes, contract.ReasonInboundTypeUnsupported))
 	}
 	switch strings.Join(shape.EffectiveNetworks, ",") {
 	case "tcp":
@@ -454,30 +473,30 @@ func finalizeUDPTransportShape(snapshot *InboundFallbackSnapshotV1, identity Cor
 	}{"solovey-ui/effective-inbound-networks/v2", shape.EffectiveNetworks})
 	shape.TransportRevision = digestValue(struct {
 		Schema, Type, Class string
-		Transport           TransportShapeV1
+		Transport           contract.TransportShapeV1
 	}{"solovey-ui/inbound-transport-semantics/v2", snapshot.Type, shape.Class, snapshot.Transport})
 	shape.SocketIntentRevision = digestValue(struct {
 		Schema   string
-		Listener ListenerShapeV1
+		Listener contract.ListenerShapeV1
 		Networks []string
 	}{"solovey-ui/inbound-socket-intent/v2", snapshot.Listener, shape.EffectiveNetworks})
 	shape.UDPTimeoutRevision = digestValue(struct{ Schema, Type, Runtime string }{"solovey-ui/inbound-udp-timeout-policy/v1", snapshot.Type, identity.IdentityRevision})
 }
 
-func populateCommonShapes(snapshot *InboundFallbackSnapshotV1, tlsOptions *option.InboundTLSOptions, transport *option.V2RayTransportOptions, multiplex *option.InboundMultiplexOptions) error {
+func populateCommonShapes(snapshot *contract.InboundFallbackSnapshotV1, tlsOptions *option.InboundTLSOptions, transport *option.V2RayTransportOptions, multiplex *option.InboundMultiplexOptions) error {
 	if err := populateTLSShape(&snapshot.TLS, tlsOptions); err != nil {
 		return err
 	}
 	if transport != nil {
-		snapshot.Transport = TransportShapeV1{Present: true, Type: strings.ToLower(strings.TrimSpace(transport.Type))}
+		snapshot.Transport = contract.TransportShapeV1{Present: true, Type: strings.ToLower(strings.TrimSpace(transport.Type))}
 	}
 	if multiplex != nil {
-		snapshot.Multiplex = MultiplexShapeV1{Present: true, Enabled: multiplex.Enabled}
+		snapshot.Multiplex = contract.MultiplexShapeV1{Present: true, Enabled: multiplex.Enabled}
 	}
 	return nil
 }
 
-func populateTLSShape(shape *TLSShapeV1, tlsOptions *option.InboundTLSOptions) error {
+func populateTLSShape(shape *contract.TLSShapeV1, tlsOptions *option.InboundTLSOptions) error {
 	if tlsOptions == nil {
 		return nil
 	}
@@ -492,13 +511,13 @@ func populateTLSShape(shape *TLSShapeV1, tlsOptions *option.InboundTLSOptions) e
 		return errShapeUnknown
 	}
 	for _, value := range []string(tlsOptions.ALPN) {
-		if !safeALPN(value) {
+		if !inboundcapability.ALPNNameValidV1(value) {
 			return errShapeUnknown
 		}
 	}
 	shape.ALPN = exactStrings([]string(tlsOptions.ALPN))
 	if tlsOptions.Reality != nil {
-		shape.Reality = RealityShapeV1{
+		shape.Reality = contract.RealityShapeV1{
 			Present: true, Enabled: tlsOptions.Reality.Enabled,
 			Handshake: targetShape(&tlsOptions.Reality.Handshake.ServerOptions),
 		}
@@ -506,11 +525,11 @@ func populateTLSShape(shape *TLSShapeV1, tlsOptions *option.InboundTLSOptions) e
 	return nil
 }
 
-func targetShape(options *option.ServerOptions) TargetShapeV1 {
+func targetShape(options *option.ServerOptions) contract.TargetShapeV1 {
 	if options == nil {
-		return TargetShapeV1{}
+		return contract.TargetShapeV1{}
 	}
-	shape := TargetShapeV1{Present: true, Kind: "unknown"}
+	shape := contract.TargetShapeV1{Present: true, Kind: "unknown"}
 	server := strings.TrimSpace(options.Server)
 	switch {
 	case strings.HasPrefix(server, "/"), strings.HasPrefix(strings.ToLower(server), "unix:"), strings.Contains(server, `\`):
@@ -526,29 +545,32 @@ func targetShape(options *option.ServerOptions) TargetShapeV1 {
 	return shape
 }
 
-func effectiveInbound(expectedTag, expectedType, expectedOptionsDigest string, reader EffectiveInboundReader) EffectiveInboundV1 {
-	result := EffectiveInboundV1{}
+func effectiveInbound(expectedTag, expectedType, expectedOptionsDigest string, reader EffectiveInboundReader) contract.EffectiveInboundV1 {
+	result := contract.EffectiveInboundV1{}
 	if reader == nil {
-		result.ReasonCodes = []ReasonCode{ReasonEffectiveRuntimeUnavailable}
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonEffectiveRuntimeUnavailable}
 		return result
 	}
-	runtimeAvailable, inboundType, inboundTag, present := reader.LookupInbound(expectedTag)
-	optionsDigest := ""
-	managerGeneration := uint64(0)
+	var runtimeAvailable, present bool
+	var inboundType, inboundTag, optionsDigest string
+	var managerGeneration uint64
 	if exact, ok := reader.(ExactEffectiveInboundReader); ok {
 		runtimeAvailable, inboundType, inboundTag, optionsDigest, managerGeneration, present = exact.LookupInboundExact(expectedTag)
+	} else {
+		runtimeAvailable, inboundType, inboundTag, present = reader.LookupInbound(expectedTag)
 	}
+
 	result.RuntimeAvailable = runtimeAvailable
 	result.Present = present
 	if !runtimeAvailable {
-		result.ReasonCodes = []ReasonCode{ReasonEffectiveRuntimeUnavailable}
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonEffectiveRuntimeUnavailable}
 		return result
 	}
 	if !present {
-		result.ReasonCodes = []ReasonCode{ReasonEffectiveInboundMissing}
+		result.ReasonCodes = []contract.ReasonCode{contract.ReasonEffectiveInboundMissing}
 		return result
 	}
-	result.Type = normalizeType(inboundType)
+	result.Type = NormalizeType(inboundType)
 	result.Tag = safeTag(inboundTag)
 	result.Revision = digestValue(struct {
 		Schema            string
@@ -557,20 +579,20 @@ func effectiveInbound(expectedTag, expectedType, expectedOptionsDigest string, r
 		OptionsDigest     string
 		ManagerGeneration uint64
 	}{"solovey-ui/effective-inbound-presence/v2", result.Type, inboundTag, optionsDigest, managerGeneration})
-	reasons := []ReasonCode(nil)
+	reasons := []contract.ReasonCode(nil)
 	result.ConfigurationProven = len(optionsDigest) == 64 && len(expectedOptionsDigest) == 64 &&
 		optionsDigest == expectedOptionsDigest && managerGeneration != 0
 	if !result.ConfigurationProven {
-		reasons = append(reasons, ReasonEffectiveConfigurationUnproven)
+		reasons = append(reasons, contract.ReasonEffectiveConfigurationUnproven)
 	}
 	if result.Type != expectedType || strings.TrimSpace(inboundTag) != strings.TrimSpace(expectedTag) {
-		reasons = append(reasons, ReasonEffectiveInboundTypeMismatch)
+		reasons = append(reasons, contract.ReasonEffectiveInboundTypeMismatch)
 	}
-	result.ReasonCodes = normalizedReasons(reasons)
+	result.ReasonCodes = NormalizeReasons(reasons)
 	return result
 }
 
-func configurationRevision(snapshot InboundFallbackSnapshotV1, rawTag, expectedRuntimeOptionsDigest string) string {
+func configurationRevision(snapshot contract.InboundFallbackSnapshotV1, rawTag, expectedRuntimeOptionsDigest string) string {
 	return digestValue(struct {
 		Schema               string
 		InboundDatabaseID    uint
@@ -601,7 +623,7 @@ func inboundResourceID(id uint, tag string) string {
 }
 
 func listenerNetworkForType(inboundType string) string {
-	switch normalizeType(inboundType) {
+	switch NormalizeType(inboundType) {
 	case "hysteria", "hysteria2", "tuic":
 		return "udp"
 	case "mixed", "shadowsocks", "socks":
@@ -613,7 +635,8 @@ func listenerNetworkForType(inboundType string) string {
 	}
 }
 
-func normalizeType(value string) string {
+// NormalizeType returns the bounded provider type used for observation.
+func NormalizeType(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if value == "" || len(value) > 64 {
 		return "unknown"
@@ -635,7 +658,7 @@ func safeTag(value string) string {
 	return value
 }
 
-func containsReason(values []ReasonCode, target ReasonCode) bool {
+func containsReason(values []contract.ReasonCode, target contract.ReasonCode) bool {
 	for _, value := range values {
 		if value == target {
 			return true

@@ -1,7 +1,5 @@
 package failover
 
-import entityoutbounds "github.com/AviaryDevs/solovey-ui/internal/entities/outbounds"
-
 type MemberHealth struct {
 	ConsecutiveUp   int
 	ConsecutiveDown int
@@ -30,7 +28,7 @@ func SelectMember(input DecisionInput) Decision {
 	}
 	hysteresis := input.Hysteresis
 	if hysteresis < 1 {
-		hysteresis = entityoutbounds.DefaultHysteresis
+		hysteresis = DefaultHysteresis
 	}
 	indexOf := func(tag string) int {
 		for index, member := range input.Members {
@@ -57,14 +55,14 @@ func SelectMember(input DecisionInput) Decision {
 	}
 	if bestUp == "" {
 		switch input.AllDownPolicy {
-		case entityoutbounds.AllDownPolicyHoldCurrent:
+		case AllDownPolicyHoldCurrent:
 			if indexOf(input.Current) >= 0 {
 				return decide(input.Current, "all_down_hold", true)
 			}
 			return decide(input.Members[0], "all_down_hold", true)
-		case entityoutbounds.AllDownPolicyBlock:
-			return decide(entityoutbounds.FailoverRejectOutboundTag, "all_down_block", true)
-		case "", entityoutbounds.AllDownPolicyDirect:
+		case AllDownPolicyBlock:
+			return decide(FailoverRejectOutboundTag, "all_down_block", true)
+		case "", AllDownPolicyDirect:
 		default:
 			return Decision{AllDown: true, Reason: "invalid_policy"}
 		}

@@ -1,17 +1,14 @@
-package coreinboundcontrol
+package inboundshape
 
 import (
 	"encoding/json"
-	"reflect"
 	"testing"
-
-	"github.com/AviaryDevs/solovey-backend/storage/model"
 )
 
 type exactEffectiveReader struct{ typ, tag, digest string }
 
 func (f exactEffectiveReader) LookupInbound(string) (bool, string, string, bool) {
-	return true, f.typ, f.tag, true
+	panic("exact lookup must not also call the legacy port")
 }
 func (f exactEffectiveReader) LookupInboundExact(string) (bool, string, string, string, uint64, bool) {
 	digest := f.digest
@@ -29,11 +26,11 @@ func strings64(value string) string {
 }
 
 func TestUDPTransportUsesPinnedOptionSemantics(t *testing.T) {
-	tls := &model.Tls{Id: 1, Server: json.RawMessage(`{"enabled":true,"certificate":["secret"],"key":["secret"]}`)}
+	tls := &TLSRecord{ID: 1, Server: json.RawMessage(`{"enabled":true,"certificate":["secret"],"key":["secret"]}`)}
 	cases := []struct {
 		name, typ, options, wantNetwork, wantClass string
 		auth                                       int
-		tls                                        *model.Tls
+		tls                                        *TLSRecord
 		tlsID                                      uint
 		direct, association                        bool
 	}{
@@ -51,7 +48,7 @@ func TestUDPTransportUsesPinnedOptionSemantics(t *testing.T) {
 	}
 	for index, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			inbound := model.Inbound{Id: uint(index + 1), Type: test.typ, Tag: test.name, TlsId: test.tlsID, Tls: test.tls, Options: json.RawMessage(test.options)}
+			inbound := Source{ID: uint(index + 1), Type: test.typ, Tag: test.name, TLSID: test.tlsID, TLS: test.tls, Options: json.RawMessage(test.options)}
 			snapshot := buildSnapshot(inbound, 1, exactIdentity(true), exactEffectiveReader{typ: test.typ, tag: test.name}, test.auth)
 			if snapshot.Listener.Network != test.wantNetwork || snapshot.UDPTransport.Class != test.wantClass || snapshot.UDPTransport.DirectSocketActionable != test.direct || snapshot.UDPTransport.DependentAssociation != test.association {
 				t.Fatalf("transport=%#v listener=%#v reasons=%#v", snapshot.UDPTransport, snapshot.Listener, snapshot.ReasonCodes)
@@ -64,12 +61,12 @@ func TestUDPTransportUsesPinnedOptionSemantics(t *testing.T) {
 }
 
 func TestEffectiveConfigurationRequiresExactRuntimeDigest(t *testing.T) {
-	inbound := model.Inbound{Id: 90, Type: "direct", Tag: "exact-runtime", Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":2090,"network":"udp"}`)}
-	content, err := inbound.MarshalJSON()
+	inbound := Source{ID: 90, Type: "direct", Tag: "exact-runtime", Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":2090,"network":"udp"}`)}
+	content, err := configuredFixture(inbound)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected, err := canonicalInboundOptionsDigest(t.Context(), content)
+	expected, err := DigestConfigured(t.Context(), content)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,18 +78,5 @@ func TestEffectiveConfigurationRequiresExactRuntimeDigest(t *testing.T) {
 	}
 	if matched.ConfigurationRevision == changedConfiguration.ConfigurationRevision {
 		t.Fatal("effective configured semantics did not change configuration revision")
-	}
-}
-
-func TestQUICBuildAttestationIsDeterministicAndPinned(t *testing.T) {
-	identity := exactIdentity(true)
-	left := ReadQUICBuildFeatureV1(identity)
-	right := ReadQUICBuildFeatureV1(identity)
-	if left.Revision == "" || !reflect.DeepEqual(left, right) || left.SourceRevision != PinnedSingBoxSourceRevision || left.ModuleRevision == "" {
-		t.Fatalf("features differ: %#v %#v", left, right)
-	}
-	unknown := ReadQUICBuildFeatureV1(ResolveRuntimeIdentityV1(RuntimeBuildInputV1{}))
-	if unknown.State != BuildFeatureUnknown {
-		t.Fatalf("unknown runtime yielded %s", unknown.State)
 	}
 }
