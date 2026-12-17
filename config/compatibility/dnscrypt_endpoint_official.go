@@ -1,6 +1,6 @@
 //go:build !shtorm_extended
 
-package singboxconfig
+package compatibility
 
 import "net/netip"
 
