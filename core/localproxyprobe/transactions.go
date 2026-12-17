@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -372,10 +371,15 @@ func newHTTPChallengeSink(server M.Socksaddr, challenge string) (*net.TCPListene
 		if request.URL.Path != "/probe/"+challenge {
 			return
 		}
+		// Response.Write uses the field, not the Content-Length header, to
+		// frame the body. The proxy must not need the sink's TCP EOF to
+		// finish forwarding the challenge.
 		response := &http.Response{
 			StatusCode: http.StatusOK, Status: "200 OK", ProtoMajor: 1, ProtoMinor: 1,
-			Header: http.Header{"Content-Type": []string{"text/plain"}, "Content-Length": []string{strconv.Itoa(len(challenge))}},
-			Body:   io.NopCloser(strings.NewReader(challenge)),
+			Header:        http.Header{"Content-Type": []string{"text/plain"}},
+			ContentLength: int64(len(challenge)),
+			Close:         true,
+			Body:          io.NopCloser(strings.NewReader(challenge)),
 		}
 		_ = response.Write(conn)
 	}()
