@@ -38,7 +38,7 @@ func TestNativeInboundOptionAdmissionUsesPinnedSchema(t *testing.T) {
 		{"trusttunnel", `{"congestion_controller":"bbr2_variant"}`, "TRUSTTUNNEL_CONGESTION_UNSUPPORTED"},
 		{"trusttunnel", `{"unknown_native_field":"private-invalid"}`, "NATIVE_OPTIONS_INVALID"},
 	} {
-		findings := CurrentFindings(fixture.kind, "inbound", "inbound.options", json.RawMessage(fixture.raw))
+		findings := (Validator{}).CurrentFindings(fixture.kind, "inbound", "inbound.options", json.RawMessage(fixture.raw))
 		if fixture.code == "" {
 			if len(findings) != 0 {
 				t.Fatalf("pinned schema rejected %s options: %s", fixture.kind, findings[0].Code)
@@ -49,6 +49,30 @@ func TestNativeInboundOptionAdmissionUsesPinnedSchema(t *testing.T) {
 		encoded, _ := json.Marshal(findings)
 		if strings.Contains(string(encoded), "private-invalid") {
 			t.Fatal("native option diagnostic disclosed an input value")
+		}
+	}
+}
+
+func TestStoredAndResolvedNativeFailoverUseDifferentMemberShapes(t *testing.T) {
+	validator := Validator{}
+	tags := json.RawMessage(`{"inbounds":["member"]}`)
+	if got := validator.CurrentFindings("failover", "outbound", "entity", tags); len(got) != 0 {
+		t.Fatalf("managed failover was interpreted as a native group: %#v", got)
+	}
+	if got := validator.CurrentFindings("core-failover", "inbound", "entity", tags); len(got) != 0 {
+		t.Fatalf("canonical tag references rejected: %#v", got)
+	}
+	embedded := json.RawMessage(`{"inbounds":[{"type":"socks","tag":"member"}]}`)
+	if got := validator.CurrentFindings("core-failover", "inbound", "entity", embedded); len(got) != 1 || got[0].Code != "INBOUND_GROUP_MEMBERS_INVALID" {
+		t.Fatalf("stored group accepted embedded members: %#v", got)
+	}
+	for _, tc := range []struct{ config, code string }{
+		{`{"inbounds":[{"type":"failover","tag":"group","inbounds":[{"type":"socks","tag":"member"}]}]}`, ""},
+		{`{"inbounds":[{"type":"failover","tag":"group","inbounds":[{"type":"failover","tag":"nested","inbounds":[{"type":"socks","tag":"member"}]}]}]}`, "INBOUND_GROUP_NESTING_INVALID"},
+	} {
+		got := validator.ConfigFindings([]byte(tc.config))
+		if tc.code == "" && len(got) != 0 || tc.code != "" && (len(got) != 1 || got[0].Code != tc.code) {
+			t.Fatalf("native serving projection: got %#v, want %q", got, tc.code)
 		}
 	}
 }

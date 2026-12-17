@@ -5,11 +5,11 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/AviaryDevs/solovey-host/jsonvalue"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
+	"github.com/AviaryDevs/solovey-runtime/config/tlschecks"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
 	"github.com/AviaryDevs/solovey-runtime/util/jsonfields"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/jsonvalue"
-	entitytls "github.com/AviaryDevs/solovey-ui/internal/entities/tls"
 	"github.com/sagernet/sing-box/option"
 	sbjson "github.com/sagernet/sing/common/json"
 )
@@ -77,7 +77,7 @@ func transportEditorFacts() map[string]TransportEditorFact {
 
 // TransportFindings validates the nested native consumer without normalizing
 // canonical JSON or echoing private paths, headers or credential material.
-func TransportFindings(kind, side, path string, source json.RawMessage) []diagnostics.Finding {
+func (v Validator) TransportFindings(kind, side, path string, source json.RawMessage) []diagnostics.Finding {
 	// Other protocols use the same JSON name for their own transport enums.
 	if kind != "vmess" && kind != "vless" && kind != "trojan" {
 		return nil
@@ -130,7 +130,7 @@ func TransportFindings(kind, side, path string, source json.RawMessage) []diagno
 				}
 				if name == "download" {
 					if tls, present := nested["tls"]; present {
-						if findings := entitytls.TLSOptionsFindings("client", path+".transport.download.tls", tls); len(findings) != 0 {
+						if findings := tlschecks.TLSOptionsFindings("client", path+".transport.download.tls", tls, v.AdmitTLS); len(findings) != 0 {
 							return findings
 						}
 					}

@@ -3,6 +3,8 @@ package protocol
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 )
 
 func TestCurrentNaiveTLSRejectsUnsupportedNativePolicy(t *testing.T) {
@@ -30,7 +32,7 @@ func TestCurrentNaiveTLSRejectsUnsupportedNativePolicy(t *testing.T) {
 	} {
 		t.Run(test.field, func(t *testing.T) {
 			source := json.RawMessage(`{"tls":{"enabled":true,"` + test.field + `":` + test.value + `}}`)
-			findings := CurrentFindings("naive", "outbound", "outbound.options", source)
+			findings := (Validator{}).CurrentFindings("naive", "outbound", "outbound.options", source)
 			found := false
 			for _, finding := range findings {
 				if finding.Code == test.code && finding.Path == "outbound.options.tls."+test.field {
@@ -50,12 +52,12 @@ func TestCurrentNaiveTLSPreservesSupportedTrustAndPartialShape(t *testing.T) {
 		`{"tls":{"enabled":true,"server_name":"fixture.invalid","certificate":["fixture-public-CA"],"insecure":false,"alpn":[],"min_version":"","max_version":"","handshake_timeout":"0s","fragment":false,"kernel_rx":false,"utls":{"enabled":false}}}`,
 		`{"quic":true,"quic_congestion_control":"cubic","tls":{"enabled":true,"certificate_path":"/fixture/ca.pem","ech":{"enabled":true,"query_server_name":"fixture.invalid"}}}`,
 	} {
-		if findings := CurrentFindings("naive", "outbound", "outbound.options", json.RawMessage(source)); len(findings) > 0 {
+		if findings := (Validator{}).CurrentFindings("naive", "outbound", "outbound.options", json.RawMessage(source)); len(findings) > 0 {
 			t.Fatalf("supported or partial shape rejected: %#v", findings)
 		}
 	}
 	for _, kind := range []string{"naive", "hysteria", "hysteria2"} {
-		if findings := CurrentFindings(kind, "inbound", "inbound.options", json.RawMessage(`{"tls":{"enabled":true,"alpn":["h2"],"min_version":"1.2","max_version":"1.3"}}`)); len(findings) > 0 {
+		if findings := (Validator{}).CurrentFindings(kind, "inbound", "inbound.options", json.RawMessage(`{"tls":{"enabled":true,"alpn":["h2"],"min_version":"1.2","max_version":"1.3"}}`)); len(findings) > 0 {
 			t.Fatalf("Naive outbound restriction reached another consumer: %#v", findings)
 		}
 	}
@@ -63,21 +65,28 @@ func TestCurrentNaiveTLSPreservesSupportedTrustAndPartialShape(t *testing.T) {
 
 func TestStoredNaiveTLSRequiresEnabledTrustPolicy(t *testing.T) {
 	for _, source := range []string{`{"server":"127.0.0.1"}`, `{"tls":null}`, `{"tls":{"enabled":false}}`} {
-		findings := StoredOutboundFindings("naive", "outbound.options", json.RawMessage(source))
+		findings := (Validator{}).StoredOutboundFindings("naive", "outbound.options", json.RawMessage(source))
 		if len(findings) == 0 || findings[0].Code != "NAIVE_TLS_REQUIRED" {
 			t.Fatalf("stored Naive lacks required TLS refusal: %#v", findings)
 		}
-		if findings := ConfigFindings([]byte(`{"outbounds":[{"type":"naive",` + source[1:] + `]}`)); len(findings) == 0 || findings[0].Code != "NAIVE_TLS_REQUIRED" {
+		if findings := (Validator{}).ConfigFindings([]byte(`{"outbounds":[{"type":"naive",` + source[1:] + `]}`)); len(findings) == 0 || findings[0].Code != "NAIVE_TLS_REQUIRED" {
 			t.Fatalf("complete config bypassed the same TLS owner: %#v", findings)
 		}
 	}
-	for _, test := range []struct{ source, code string }{
-		{`{"tls":{"enabled":true,"engine":"windows"}}`, "TLS_ENGINE_UNAVAILABLE"},
-		{`{"tls":{"enabled":true,"spoof":"fixture"}}`, "TLS_SPOOF_UNAVAILABLE"},
+	for _, test := range []struct{ source, engine, spoof, method, path, code string }{
+		{`{"tls":{"enabled":true,"engine":"windows"}}`, `"windows"`, "", "", ".engine", "TLS_ENGINE_UNAVAILABLE"},
+		{`{"tls":{"enabled":true,"spoof":"fixture"}}`, "", `"fixture"`, "", ".spoof", "TLS_SPOOF_UNAVAILABLE"},
+		{`{"tls":{"enabled":true,"spoof_method":"fixture"}}`, "", "", `"fixture"`, ".spoof_method", "TLS_SPOOF_UNAVAILABLE"},
 	} {
-		findings := StoredOutboundFindings("naive", "outbound.options", json.RawMessage(test.source))
-		if len(findings) == 0 || findings[0].Code != test.code {
-			t.Fatal("Naive bypassed shared TLS authorization")
+		v := Validator{AdmitTLS: func(path string, engine, spoof, method json.RawMessage) []diagnostics.Finding {
+			if path != "outbound.options.tls" || string(engine) != test.engine || string(spoof) != test.spoof || string(method) != test.method {
+				t.Fatal("TLS admission did not see the selected options at the native path")
+			}
+			return []diagnostics.Finding{finding(path+test.path, test.code, diagnostics.Error, "fixture refusal")}
+		}}
+		findings := v.StoredOutboundFindings("naive", "outbound.options", json.RawMessage(test.source))
+		if len(findings) == 0 || findings[0].Code != test.code || findings[0].Path != "outbound.options.tls"+test.path {
+			t.Fatalf("Naive bypassed caller's TLS authorization: %#v", findings)
 		}
 	}
 }

@@ -1,5 +1,5 @@
-// Package protocol owns protocol-specific stored option compatibility. It has
-// no database, migration journal, runtime or frontend lifecycle.
+// Package protocol validates provider option shapes and projects historical
+// format upgrades without requiring a product store or granting authority.
 package protocol
 
 import (
@@ -10,32 +10,37 @@ import (
 	"reflect"
 	"strconv"
 
-	entitytypes "github.com/AviaryDevs/solovey-backend/entityidentity"
+	"github.com/AviaryDevs/solovey-host/subscriptions/clientfacts"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 	"github.com/AviaryDevs/solovey-runtime/config/groupcomposition"
+	"github.com/AviaryDevs/solovey-runtime/config/tlschecks"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
 	"github.com/AviaryDevs/solovey-runtime/util/jsonfields"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/inbounds/clientfacts"
-	entitytls "github.com/AviaryDevs/solovey-ui/internal/entities/tls"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/byteformats"
 	sbjson "github.com/sagernet/sing/common/json"
 )
 
+// Validator checks native option shapes. Its optional TLS policy is distinct
+// from schema validation and never sees credentials.
+type Validator struct {
+	AdmitTLS tlschecks.OptionAdmission
+}
+
 // CurrentFindings selects the actual protocol/side schema. Inbound user DTOs
 // are resolved by their own owner, so they are not interpreted as core users.
-func CurrentFindings(kind, side, path string, source json.RawMessage) []diagnostics.Finding {
-	if findings := TransportFindings(kind, side, path, source); len(findings) != 0 {
+func (v Validator) CurrentFindings(kind, side, path string, source json.RawMessage) []diagnostics.Finding {
+	if findings := v.TransportFindings(kind, side, path, source); len(findings) != 0 {
 		return findings
 	}
 	if (kind == "sudoku" || groupcomposition.IsGroup(kind)) && side == "inbound" {
-		return nativeInboundFindings(kind, side, path, source)
+		return v.nativeInboundOptionsFindings(kind, side, path, source, false)
 	}
 	if kind == "snell" {
 		return snellFindings(side, path, source)
 	}
 	if fact, known := clientfacts.Resolve(kind); known && fact.SecretField != "" && side == "inbound" {
-		return nativeInboundFindings(kind, side, path, source)
+		return v.nativeInboundOptionsFindings(kind, side, path, source, false)
 	}
 	var consumer any
 	switch kind {
@@ -110,7 +115,7 @@ func CurrentFindings(kind, side, path string, source json.RawMessage) []diagnost
 	}
 	if kind == "naive" && side == "outbound" {
 		if raw, present := fields["tls"]; present {
-			return entitytls.NaiveOutboundTLSFindings(path+".tls", raw)
+			return tlschecks.NaiveOutboundTLSFindings(path+".tls", raw, v.AdmitTLS)
 		}
 	}
 	return nil
@@ -119,20 +124,20 @@ func CurrentFindings(kind, side, path string, source json.RawMessage) []diagnost
 // StoredOutboundFindings adds required Naive TLS policy to the partial option
 // shape contract used by metadata and historical field captures. It performs
 // no native construction or local certificate file reads.
-func StoredOutboundFindings(kind, path string, source json.RawMessage) []diagnostics.Finding {
-	findings := CurrentFindings(kind, "outbound", path, source)
+func (v Validator) StoredOutboundFindings(kind, path string, source json.RawMessage) []diagnostics.Finding {
+	findings := v.CurrentFindings(kind, "outbound", path, source)
 	if kind == "naive" && len(findings) == 0 {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(source, &fields) == nil {
 			if _, present := fields["tls"]; !present {
-				return entitytls.NaiveOutboundTLSFindings(path+".tls", nil)
+				return tlschecks.NaiveOutboundTLSFindings(path+".tls", nil, v.AdmitTLS)
 			}
 		}
 	}
 	return findings
 }
 
-func ConfigFindings(source []byte) []diagnostics.Finding {
+func (v Validator) ConfigFindings(source []byte) []diagnostics.Finding {
 	var root map[string]json.RawMessage
 	if json.Unmarshal(source, &root) != nil {
 		return nil
@@ -153,13 +158,13 @@ func ConfigFindings(source []byte) []diagnostics.Finding {
 				side = "outbound"
 			}
 			if side == "outbound" {
-				result = append(result, StoredOutboundFindings(header.Type, fmt.Sprintf("%s[%d]", section, i), entity)...)
-			} else if groupcomposition.IsGroup(entitytypes.CanonicalType("inbounds", header.Type)) {
+				result = append(result, v.StoredOutboundFindings(header.Type, fmt.Sprintf("%s[%d]", section, i), entity)...)
+			} else if groupcomposition.IsResolvedGroup(header.Type) {
 				// Runtime configuration contains resolved native member objects;
 				// canonical editor/storage validation still requires tag references.
-				result = append(result, nativeInboundOptionsFindings(entitytypes.CanonicalType("inbounds", header.Type), side, fmt.Sprintf("%s[%d]", section, i), entity, true)...)
+				result = append(result, v.nativeInboundOptionsFindings(header.Type, side, fmt.Sprintf("%s[%d]", section, i), entity, true)...)
 			} else {
-				result = append(result, CurrentFindings(header.Type, side, fmt.Sprintf("%s[%d]", section, i), entity)...)
+				result = append(result, v.CurrentFindings(header.Type, side, fmt.Sprintf("%s[%d]", section, i), entity)...)
 			}
 		}
 	}

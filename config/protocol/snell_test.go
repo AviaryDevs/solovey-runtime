@@ -24,7 +24,7 @@ func TestSnellPinnedVersionValidation(t *testing.T) {
 		{"inbound", `{"version":5,"psk":"fixture","users":[{"name":"a","userkey":"same"},{"name":"b","userkey":"same"}]}`, "SNELL_USERS_INVALID"},
 		{"inbound", `{"version":5,"psk":"fixture","users":[{"name":"a","userkey":""}]}`, "SNELL_USERS_INVALID"},
 	} {
-		findings := CurrentFindings("snell", tc.side, "entity", json.RawMessage(tc.data))
+		findings := (Validator{}).CurrentFindings("snell", tc.side, "entity", json.RawMessage(tc.data))
 		if tc.code == "" {
 			if len(findings) != 0 {
 				t.Fatalf("valid %s: %v", tc.side, findings)

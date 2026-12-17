@@ -7,22 +7,17 @@ import (
 	"slices"
 	"strings"
 
-	entitytypes "github.com/AviaryDevs/solovey-backend/entityidentity"
+	"github.com/AviaryDevs/solovey-host/jsonvalue"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 	"github.com/AviaryDevs/solovey-runtime/config/groupcomposition"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/jsonvalue"
 	sbjson "github.com/sagernet/sing/common/json"
 )
 
 // The selected registry supplies the actual native schema. No Shtorm option
 // types or implementation imports cross into the common entity owner.
-func nativeInboundFindings(kind, side, path string, source json.RawMessage) []diagnostics.Finding {
-	return nativeInboundOptionsFindings(kind, side, path, source, false)
-}
-
-func nativeInboundOptionsFindings(kind, side, path string, source json.RawMessage, resolvedGroup bool) []diagnostics.Finding {
-	runtimeKind := entitytypes.RuntimeType("inbounds", kind)
+func (v Validator) nativeInboundOptionsFindings(kind, side, path string, source json.RawMessage, resolvedGroup bool) []diagnostics.Finding {
+	runtimeKind := groupcomposition.RuntimeType(kind)
 	if side != "inbound" || !registry.Resolve("inbounds", runtimeKind).Available() {
 		// Save eligibility and runtime projection preserve unavailable owner
 		// state. A different provider's schema must not normalize its fields.
@@ -65,21 +60,21 @@ func nativeInboundOptionsFindings(kind, side, path string, source json.RawMessag
 	if !registered || sbjson.UnmarshalContextDisallowUnknownFields(registry.Context(context.Background()), raw, consumer) != nil {
 		return bad("", "NATIVE_OPTIONS_INVALID", "Native protocol fields are rejected by the pinned serving schema.")
 	}
-	if groupcomposition.IsGroup(kind) && resolvedGroup {
+	if resolvedGroup {
 		members, err := registry.InboundMembers(runtimeKind, consumer)
 		if err != nil {
 			return bad(".inbounds", "INBOUND_GROUP_MEMBERS_INVALID", "The resolved native group must contain its owned members.")
 		}
 		var result []diagnostics.Finding
 		for i, member := range members {
-			if groupcomposition.IsGroup(entitytypes.CanonicalType("inbounds", member.Type)) {
+			if groupcomposition.IsResolvedGroup(member.Type) {
 				return bad(".inbounds", "INBOUND_GROUP_NESTING_INVALID", "Native groups cannot contain another group.")
 			}
 			child, err := member.MarshalJSONContext(registry.Context(context.Background()))
 			if err != nil {
 				return bad(".inbounds", "NATIVE_OPTIONS_INVALID", "A resolved group member is invalid.")
 			}
-			result = append(result, CurrentFindings(member.Type, side, fmt.Sprintf("%s.inbounds[%d]", path, i), child)...)
+			result = append(result, v.CurrentFindings(member.Type, side, fmt.Sprintf("%s.inbounds[%d]", path, i), child)...)
 		}
 		return result
 	}

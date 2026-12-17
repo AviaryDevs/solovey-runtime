@@ -13,11 +13,11 @@ import (
 
 func TestCurrentMemoryBytesRejectsWrappingNegativeInput(t *testing.T) {
 	for _, consumer := range [][2]string{{"hysteria2", "outbound"}, {"hysteria", "inbound"}, {"naive", "outbound"}, {"tuic", "inbound"}, {"tuic", "outbound"}} {
-		if findings := CurrentFindings(consumer[0], consumer[1], "entity", json.RawMessage(`{"stream_receive_window":-1}`)); len(findings) == 0 || findings[0].Code != "PROTOCOL_SIZE_INVALID" {
+		if findings := (Validator{}).CurrentFindings(consumer[0], consumer[1], "entity", json.RawMessage(`{"stream_receive_window":-1}`)); len(findings) == 0 || findings[0].Code != "PROTOCOL_SIZE_INVALID" {
 			t.Fatal("negative byte quantity wrapped into the current consumer")
 		}
 		for _, value := range []string{"0", `"1MB"`} {
-			if findings := CurrentFindings(consumer[0], consumer[1], "entity", json.RawMessage(`{"stream_receive_window":`+value+`}`)); len(findings) != 0 {
+			if findings := (Validator{}).CurrentFindings(consumer[0], consumer[1], "entity", json.RawMessage(`{"stream_receive_window":`+value+`}`)); len(findings) != 0 {
 				t.Fatal("zero or pinned binary unit string was rejected")
 			}
 		}
@@ -66,7 +66,7 @@ func TestAcceptedOldProtocolReplay(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if findings := CurrentFindings(header.Type, side, "fixture", prepared.Candidate); len(findings) > 0 {
+			if findings := (Validator{}).CurrentFindings(header.Type, side, "fixture", prepared.Candidate); len(findings) > 0 {
 				t.Fatalf("candidate rejected at owner: %s", findings[0].Code)
 			}
 			repeated, err := PrepareUpgrade(header.Type, side, "fixture", prepared.Candidate)
@@ -108,11 +108,11 @@ func TestProtocolConflictPreservesWholeCandidate(t *testing.T) {
 
 func TestCurrentProtocolSizeUnitsAndHandshakeIntent(t *testing.T) {
 	for _, raw := range []json.RawMessage{json.RawMessage(`{"stream_receive_window":"1MB","connection_receive_window":0,"disable_path_mtu_discovery":false,"max_concurrent_streams":0}`), json.RawMessage(`{"stream_receive_window":0,"initial_packet_size":1200,"idle_timeout":"0s","keep_alive_period":"15s"}`)} {
-		if findings := CurrentFindings("hysteria", "inbound", "fixture", raw); len(findings) > 0 {
+		if findings := (Validator{}).CurrentFindings("hysteria", "inbound", "fixture", raw); len(findings) > 0 {
 			t.Fatal("valid units/zero/false rejected")
 		}
 	}
-	if findings := CurrentFindings("hysteria2", "outbound", "fixture", json.RawMessage(`{"stream_receive_window":"1MB","disable_chrome_parrot":false}`)); len(findings) > 0 {
+	if findings := (Validator{}).CurrentFindings("hysteria2", "outbound", "fixture", json.RawMessage(`{"stream_receive_window":"1MB","disable_chrome_parrot":false}`)); len(findings) > 0 {
 		t.Fatal("explicit current handshake intent rejected")
 	}
 	for _, source := range []json.RawMessage{json.RawMessage(`{"disable_chrome_parrot":false}`), json.RawMessage(`{"disable_chrome_parrot":true}`)} {
@@ -121,7 +121,7 @@ func TestCurrentProtocolSizeUnitsAndHandshakeIntent(t *testing.T) {
 			t.Fatal("explicit handshake choice overwritten")
 		}
 	}
-	if findings := CurrentFindings("hysteria", "outbound", "fixture", json.RawMessage(`{"stream_receive_window":"bogus-unit"}`)); len(findings) == 0 {
+	if findings := (Validator{}).CurrentFindings("hysteria", "outbound", "fixture", json.RawMessage(`{"stream_receive_window":"bogus-unit"}`)); len(findings) == 0 {
 		t.Fatal("invalid size admitted")
 	}
 	untouched := []byte(`{"outbounds":[{"type":"vmess","transport":{"type":"grpc","ping_timeout":"15s"}}]}`)
