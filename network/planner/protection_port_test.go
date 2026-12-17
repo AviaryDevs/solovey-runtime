@@ -1,4 +1,4 @@
-package backendnetwork
+package planner
 
 import (
 	"encoding/json"
@@ -32,7 +32,7 @@ func requireConflict(t *testing.T, err error, reason contract.Reason) {
 
 func TestOnlyActualPlannerHandlesCanBeAcceptedAndRevalidated(t *testing.T) {
 	intent, facts := typedIntentFixture()
-	owner := Planner{}
+	owner := ProtectionPort{}
 	plan, err := owner.CompileProtection(intent, facts)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestActualPlannerRejectsUnknownCapabilityAndForeignAllocation(t *testing.T)
 				reason = contract.ResourceConflict
 				facts.Allocations = []contract.Allocation{{Ownership: contract.Ownership{HostRef: hostref.Local(), Owner: "foreign", ResourceRef: contract.ProtectionResourceRef, PlanRevision: hostresources.Revision("foreign"), Kind: "filter_table", Purpose: "other", Allocation: contract.ProtectionAllocation}, Proven: true}}
 			}
-			_, err := (Planner{}).CompileProtection(intent, facts)
+			_, err := (ProtectionPort{}).CompileProtection(intent, facts)
 			requireConflict(t, err, reason)
 		})
 	}

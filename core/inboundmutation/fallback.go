@@ -1,4 +1,5 @@
-package coreinboundcontrol
+// Package inboundmutation edits native fallback settings for an already admitted target.
+package inboundmutation
 
 import (
 	"encoding/json"
@@ -6,14 +7,16 @@ import (
 	"sort"
 )
 
-type checkpointTargetV1 struct {
+// Target is the native server and port, not a grant to use that destination.
+type Target struct {
 	Server string `json:"server"`
 	Port   uint16 `json:"server_port"`
 }
 
-type checkpointALPNTargetV1 struct {
-	ALPN   string             `json:"alpn"`
-	Target checkpointTargetV1 `json:"target"`
+// ALPNTarget is one entry in an exact fallback map before-image.
+type ALPNTarget struct {
+	ALPN   string `json:"alpn"`
+	Target Target `json:"target"`
 }
 
 func decodeObject(content []byte) (map[string]json.RawMessage, error) {
@@ -24,22 +27,22 @@ func decodeObject(content []byte) (map[string]json.RawMessage, error) {
 	return object, nil
 }
 
-func decodeTarget(content json.RawMessage) (checkpointTargetV1, error) {
+func decodeTarget(content json.RawMessage) (Target, error) {
 	object, err := decodeObject(content)
 	if err != nil {
-		return checkpointTargetV1{}, err
+		return Target{}, err
 	}
-	var target checkpointTargetV1
+	var target Target
 	if err = json.Unmarshal(object["server"], &target.Server); err != nil || target.Server == "" {
-		return checkpointTargetV1{}, fmt.Errorf("invalid target server")
+		return Target{}, fmt.Errorf("invalid target server")
 	}
 	if err = json.Unmarshal(object["server_port"], &target.Port); err != nil || target.Port == 0 {
-		return checkpointTargetV1{}, fmt.Errorf("invalid target port")
+		return Target{}, fmt.Errorf("invalid target port")
 	}
 	return target, nil
 }
 
-func encodeTarget(target checkpointTargetV1) json.RawMessage {
+func encodeTarget(target Target) json.RawMessage {
 	content, _ := json.Marshal(struct {
 		Server string `json:"server"`
 		Port   uint16 `json:"server_port"`
@@ -47,22 +50,23 @@ func encodeTarget(target checkpointTargetV1) json.RawMessage {
 	return content
 }
 
-func patchRealityHandshake(content []byte, target checkpointTargetV1) ([]byte, checkpointTargetV1, error) {
+// PatchRealityHandshake replaces only the native handshake address.
+func PatchRealityHandshake(content []byte, target Target) ([]byte, Target, error) {
 	tlsObject, err := decodeObject(content)
 	if err != nil {
-		return nil, checkpointTargetV1{}, err
+		return nil, Target{}, err
 	}
 	reality, err := decodeObject(tlsObject["reality"])
 	if err != nil {
-		return nil, checkpointTargetV1{}, err
+		return nil, Target{}, err
 	}
 	handshake, err := decodeObject(reality["handshake"])
 	if err != nil {
-		return nil, checkpointTargetV1{}, err
+		return nil, Target{}, err
 	}
 	previous, err := decodeTarget(reality["handshake"])
 	if err != nil {
-		return nil, checkpointTargetV1{}, err
+		return nil, Target{}, err
 	}
 	handshake["server"], _ = json.Marshal(target.Server)
 	handshake["server_port"], _ = json.Marshal(target.Port)
@@ -72,21 +76,23 @@ func patchRealityHandshake(content []byte, target checkpointTargetV1) ([]byte, c
 	return patched, previous, err
 }
 
-func patchTrojanFallback(content []byte, target checkpointTargetV1) ([]byte, checkpointTargetV1, error) {
+// PatchTrojanFallback replaces the configured default and returns its before-image.
+func PatchTrojanFallback(content []byte, target Target) ([]byte, Target, error) {
 	options, err := decodeObject(content)
 	if err != nil {
-		return nil, checkpointTargetV1{}, err
+		return nil, Target{}, err
 	}
 	previous, err := decodeTarget(options["fallback"])
 	if err != nil {
-		return nil, checkpointTargetV1{}, err
+		return nil, Target{}, err
 	}
 	options["fallback"] = encodeTarget(target)
 	patched, err := json.Marshal(options)
 	return patched, previous, err
 }
 
-func patchTrojanALPN(content []byte, alpn []string, target checkpointTargetV1, replaceDefault bool) ([]byte, []checkpointALPNTargetV1, *checkpointTargetV1, error) {
+// PatchTrojanALPN requires the caller's keys to name the entire native map.
+func PatchTrojanALPN(content []byte, alpn []string, target Target, replaceDefault bool) ([]byte, []ALPNTarget, *Target, error) {
 	options, err := decodeObject(content)
 	if err != nil {
 		return nil, nil, nil, err
@@ -100,13 +106,13 @@ func patchTrojanALPN(content []byte, alpn []string, target checkpointTargetV1, r
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	previous := make([]checkpointALPNTargetV1, 0, len(keys))
+	previous := make([]ALPNTarget, 0, len(keys))
 	for _, key := range keys {
 		value, targetErr := decodeTarget(previousMap[key])
 		if targetErr != nil {
 			return nil, nil, nil, targetErr
 		}
-		previous = append(previous, checkpointALPNTargetV1{ALPN: key, Target: value})
+		previous = append(previous, ALPNTarget{ALPN: key, Target: value})
 	}
 	if !equalExactStrings(keys, sortedCopy(alpn)) {
 		return nil, nil, nil, fmt.Errorf("ALPN map is not exhaustive")
@@ -116,7 +122,7 @@ func patchTrojanALPN(content []byte, alpn []string, target checkpointTargetV1, r
 		replacement[value] = encodeTarget(target)
 	}
 	options["fallback_for_alpn"], _ = json.Marshal(replacement)
-	var previousDefault *checkpointTargetV1
+	var previousDefault *Target
 	if replaceDefault {
 		value, targetErr := decodeTarget(options["fallback"])
 		if targetErr != nil {
@@ -129,7 +135,8 @@ func patchTrojanALPN(content []byte, alpn []string, target checkpointTargetV1, r
 	return patched, previous, previousDefault, err
 }
 
-func restoreTrojanALPN(content []byte, previous []checkpointALPNTargetV1, previousDefault *checkpointTargetV1) ([]byte, error) {
+// RestoreTrojanALPN restores a verified before-image; the caller owns revision checks.
+func RestoreTrojanALPN(content []byte, previous []ALPNTarget, previousDefault *Target) ([]byte, error) {
 	options, err := decodeObject(content)
 	if err != nil {
 		return nil, err
