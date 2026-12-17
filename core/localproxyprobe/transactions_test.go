@@ -1,24 +1,19 @@
-package coreinboundcontrol
+package localproxyprobe
 
 import (
-	"encoding/json"
 	"net"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
+	hostresources "github.com/AviaryDevs/solovey-host/componenthost/resources"
 	corebox "github.com/AviaryDevs/solovey-runtime/core/box"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	componenthealth "github.com/AviaryDevs/solovey-ui/componenthost/health"
-	hostresources "github.com/AviaryDevs/solovey-ui/componenthost/resources"
 	"github.com/sagernet/sing-box/option"
 	M "github.com/sagernet/sing/common/metadata"
 )
 
-func TestLocalProxyProbePerformsAuthenticatedSOCKSHTTPAndMixedTransactions(t *testing.T) {
+func TestRunTCPVerifiesAuthenticatedSOCKSHTTPAndMixedTransactions(t *testing.T) {
 	tests := []struct {
 		name        string
 		inboundType string
@@ -56,108 +51,15 @@ func TestLocalProxyProbePerformsAuthenticatedSOCKSHTTPAndMixedTransactions(t *te
 			}
 			t.Cleanup(func() { _ = instance.Close() })
 
-			inbound := model.Inbound{Id: 81, Type: test.inboundType, Tag: tag, Options: json.RawMessage(inboundOptions)}
-			fixture := newPatchFixture(t, inbound)
-			fixture.service.mutation.Hydrator = identityProbeHydrator{}
-			if err := fixture.db.AutoMigrate(&model.InboundEndpointLease{}); err != nil {
-				t.Fatal(err)
-			}
-			var persisted model.Inbound
-			if err := fixture.db.First(&persisted, inbound.Id).Error; err != nil {
-				t.Fatal(err)
-			}
-			content, err := persisted.MarshalJSON()
-			if err != nil {
-				t.Fatal(err)
-			}
-			digest, err := canonicalInboundOptionsDigest(t.Context(), content)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fixture.runtime.observation.OptionsDigest = digest
-			fixture.service.effective = exactEffectiveReader{typ: inbound.Type, tag: inbound.Tag, digest: digest}
-			snapshot, err := fixture.service.Snapshot(t.Context(), inbound.Id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !snapshot.LocalProxy.Authentication.Expected || snapshot.LocalProxy.Authentication.Count != 1 {
-				t.Fatalf("authentication shape=%#v", snapshot.LocalProxy.Authentication)
-			}
-			leaseRevision := hostresources.Revision("local-proxy-probe-lease")
-			leaseID := "local-proxy-probe-lease-" + test.name
-			endpointID := "endpoint-local-proxy-" + test.name
-			if err := fixture.db.Create(&model.InboundEndpointLease{
-				LeaseID: leaseID, InboundID: inbound.Id, ProviderID: "core", HolderID: "operation-1",
-				ResourceID: snapshot.ResourceID, EndpointID: endpointID, ExactReferenceJSON: []byte(`{}`),
-				LeaseJSON: []byte(`{}`), LeaseRevision: leaseRevision,
-				State: string(hostresources.EndpointLeaseMutationPending), LastRequestID: "fence-1",
-				IssuedAtUnix: time.Now().Add(-time.Minute).Unix(), RenewedAtUnix: time.Now().Unix(),
-				ExpiresAtUnix: time.Now().Add(time.Minute).Unix(),
-			}).Error; err != nil {
-				t.Fatal(err)
-			}
-			provider := NewLocalProxyProbeProviderV1(fixture.service)
-			probes := componenthealth.NewLocalProxyProbeRegistryV1()
-			if _, err := probes.Register(provider); err != nil {
-				t.Fatal(err)
-			}
-			revision := hostresources.Revision("local-proxy-probe-binding")
 			for _, protocol := range test.protocols {
-				target := componenthealth.LocalProxyProbeTargetV1{
-					ProviderID: "core", ResourceID: snapshot.ResourceID, EndpointID: endpointID, Protocol: protocol,
-					ConfigurationRevision: snapshot.ConfigurationRevision, RuntimeRevision: snapshot.Effective.Revision,
-					FactRevision: revision, ListenerObservationRevision: revision,
-					AuthenticationRevision: snapshot.LocalProxy.Authentication.Revision,
-					TLSRevision:            snapshot.LocalProxy.TLSRevision, SystemProxyRevision: snapshot.LocalProxy.SystemProxyRevision,
-					LeaseID: leaseID, LeaseRevision: leaseRevision, LeaseState: hostresources.EndpointLeaseMutationPending,
-					OperationID: "operation-1", OperationRevision: 2, PlanRevision: revision, MarkerRevision: revision,
-				}
-				capability := probes.Capability(t.Context(), target)
-				if !capability.Available {
-					t.Fatalf("%s capability=%#v", protocol, capability)
-				}
-				observation, err := probes.ProbeFresh(t.Context(), componenthealth.LocalProxyProbeRequestV1{
-					Target: target, ProviderInstance: capability.ProviderInstance,
-					NotBeforeUnixNano: time.Now().Add(-time.Millisecond).UnixNano(),
-				})
-				if err != nil {
-					t.Fatalf("%s probe: %v", protocol, err)
-				}
-				encoded, _ := json.Marshal(observation)
-				if !observation.Passed || !observation.PositiveTransaction ||
-					!observation.MissingAuthenticationDenied || !observation.InvalidAuthenticationDenied ||
-					!observation.ExactTarget || !observation.ExactSink ||
-					strings.Contains(string(encoded), username) || password != "" && strings.Contains(string(encoded), password) ||
-					strings.Contains(string(encoded), "127.0.0.1") || containsProxyPortToken(string(encoded), port) {
-					t.Fatalf("unsafe or incomplete %s observation: %s", protocol, encoded)
+				sink, err := RunTCP(ctx, TCPRequest{Bind: "127.0.0.1", Port: uint16(port), Protocol: protocol,
+					HydratedInbound:   []byte(`{"type":"` + test.inboundType + `","tag":"` + tag + `",` + strings.TrimPrefix(inboundOptions, "{")),
+					ChallengeRevision: hostresources.Revision("local-proxy-probe-binding")})
+				if err != nil || len(sink) != 64 || strings.Contains(sink, username) || password != "" && strings.Contains(sink, password) {
+					t.Fatalf("%s: expected a redacted sink revision, got %q, %v", protocol, sink, err)
 				}
 			}
 		})
-	}
-}
-
-func containsProxyPortToken(value string, port int) bool {
-	// Port digits inside a revision or timestamp do not expose a listener address.
-	return regexp.MustCompile(`(?:^|[^[:alnum:]])` + strconv.Itoa(port) + `(?:$|[^[:alnum:]])`).MatchString(value)
-}
-
-func TestProxyPortLeakCheckDistinguishesTokensFromRevisionAndTimestampDigits(t *testing.T) {
-	const port = 42123
-	for _, value := range []string{
-		`{"revision":"abc42123def","startedUnixNano":1790842123123456789}`,
-		`{"revision":"42123abcdef"}`,
-	} {
-		if !strings.Contains(value, strconv.Itoa(port)) || containsProxyPortToken(value, port) {
-			t.Fatalf("revision/timestamp collision was treated as a port leak: %s", value)
-		}
-	}
-	for _, value := range []string{
-		`{"port":42123}`, `{"port":"42123"}`, `{"address":"127.0.0.1:42123"}`,
-		`{"url":"http://localhost:42123/path"}`, `{"address":"[::1]:42123"}`,
-	} {
-		if !containsProxyPortToken(value, port) {
-			t.Fatalf("port token was not detected: %s", value)
-		}
 	}
 }
 

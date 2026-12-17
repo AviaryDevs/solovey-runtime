@@ -1,30 +1,18 @@
-package coreinboundcontrol
+package localproxyprobe
 
 import (
-	"context"
-	"encoding/json"
 	"net"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
+	hostresources "github.com/AviaryDevs/solovey-host/componenthost/resources"
 	corebox "github.com/AviaryDevs/solovey-runtime/core/box"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	componenthealth "github.com/AviaryDevs/solovey-ui/componenthost/health"
-	hostresources "github.com/AviaryDevs/solovey-ui/componenthost/resources"
 	"github.com/sagernet/sing-box/option"
-	"gorm.io/gorm"
 )
 
-type identityProbeHydrator struct{}
-
-func (identityProbeHydrator) HydrateInbound(_ context.Context, _ *gorm.DB, _ *model.Inbound, content []byte) ([]byte, error) {
-	return append([]byte(nil), content...), nil
-}
-
-func TestPlainUDPProbeProviderPerformsBoundedShadowsocksRequestResponse(t *testing.T) {
+func TestRunShadowsocksUDPPerformsBoundedRequestResponse(t *testing.T) {
 	port := reserveUDPPort(t)
 	password := "fixture-secret-password"
 	config := []byte(strings.ReplaceAll(`{"log":{"disabled":true},"inbounds":[{"type":"shadowsocks","tag":"udp-probe-in","listen":"127.0.0.1","listen_port":PORT,"network":"udp","method":"aes-128-gcm","password":"PASSWORD"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`, "PORT", strconv.Itoa(port)))
@@ -44,51 +32,9 @@ func TestPlainUDPProbeProviderPerformsBoundedShadowsocksRequestResponse(t *testi
 	}
 	t.Cleanup(func() { _ = instance.Close() })
 
-	inbound := model.Inbound{Id: 71, Type: "shadowsocks", Tag: "udp-probe-in", Options: json.RawMessage(`{"listen":"127.0.0.1","listen_port":` + strconv.Itoa(port) + `,"network":"udp","method":"aes-128-gcm","password":"` + password + `"}`)}
-	fixture := newPatchFixture(t, inbound)
-	fixture.service.mutation.Hydrator = identityProbeHydrator{}
-	var persisted model.Inbound
-	if err = fixture.db.First(&persisted, inbound.Id).Error; err != nil {
+	if err := RunShadowsocksUDP(ctx, UDPRequest{Bind: "127.0.0.1", Port: uint16(port), AddressFamily: hostresources.AddressFamilyIPv4,
+		HydratedInbound: []byte(`{"method":"aes-128-gcm","password":"` + password + `"}`), ChallengeRevision: hostresources.Revision("udp-probe-binding")}); err != nil {
 		t.Fatal(err)
-	}
-	content, err := persisted.MarshalJSON()
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest, err := canonicalInboundOptionsDigest(t.Context(), content)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.runtime.observation.OptionsDigest = digest
-	fixture.service.effective = exactEffectiveReader{typ: inbound.Type, tag: inbound.Tag, digest: digest}
-	snapshot, err := fixture.service.Snapshot(t.Context(), inbound.Id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	revision := hostresources.Revision("udp-probe-binding")
-	target := componenthealth.ProtocolProbeTargetV1{ResourceID: snapshot.ResourceID, EndpointID: "claim:udp-probe", ProtocolClass: hostresources.TransportPlainUDP,
-		RuntimeRevision: snapshot.Effective.Revision, CapabilityRevision: revision, ConfigurationRevision: snapshot.ConfigurationRevision, SocketRevision: revision,
-		AddressFamily: hostresources.AddressFamilyIPv4, ConfiguredBind: "127.0.0.1", Port: uint16(port)}
-	provider := NewPlainUDPProbeProviderV1(fixture.service)
-	registry := componenthealth.NewProtocolProbeRegistryV1()
-	if _, err = registry.Register(provider); err != nil {
-		t.Fatal(err)
-	}
-	capability := registry.Capability(t.Context(), target)
-	if !capability.Available {
-		t.Fatalf("plain UDP provider unavailable: %#v", capability)
-	}
-	observation, err := registry.ProbeFresh(t.Context(), componenthealth.ProtocolProbeRequestV1{Target: target, ContributionRevision: revision, CompositionRevision: revision,
-		ManagedPlanRevision: revision, ProviderInstance: capability.ProviderInstance, NotBeforeUnixNano: time.Now().Add(-time.Millisecond).UnixNano()})
-	if err != nil {
-		t.Fatalf("probe target=%#v capability=%#v: %v", target, capability, err)
-	}
-	encoded, err := json.Marshal(observation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !observation.Passed || !observation.RequestResponse || !observation.ExactTarget || strings.Contains(string(encoded), password) || observation.StartedUnixNano <= 0 || observation.CompletedUnixNano < observation.StartedUnixNano {
-		t.Fatalf("unsafe or incomplete observation: %s", encoded)
 	}
 }
 

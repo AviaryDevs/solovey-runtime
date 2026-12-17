@@ -1,4 +1,5 @@
-package coreinboundcontrol
+// Package localproxyprobe runs challenge transactions through an already admitted Core listener.
+package localproxyprobe
 
 import (
 	"bufio"
@@ -14,13 +15,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
+	componenthealth "github.com/AviaryDevs/solovey-host/componenthost/health"
+	hostresources "github.com/AviaryDevs/solovey-host/componenthost/resources"
 	coreregistry "github.com/AviaryDevs/solovey-runtime/core/registry"
-	componenthealth "github.com/AviaryDevs/solovey-ui/componenthost/health"
-	hostresources "github.com/AviaryDevs/solovey-ui/componenthost/resources"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/auth"
 	M "github.com/sagernet/sing/common/metadata"
@@ -29,69 +28,27 @@ import (
 	"github.com/sagernet/sing/protocol/socks"
 )
 
-type LocalProxyProbeProviderV1 struct {
-	control    *Service
-	instance   string
-	generation atomic.Uint64
+// TCPRequest binds the transaction to the effective listener and hydrated inbound configuration.
+type TCPRequest struct {
+	Bind              string
+	Port              uint16
+	Protocol          hostresources.LocalProxyProtocolV1
+	HydratedInbound   []byte
+	ChallengeRevision string
 }
 
-func NewLocalProxyProbeProviderV1(control *Service) *LocalProxyProbeProviderV1 {
-	seed := make([]byte, 16)
-	if _, err := rand.Read(seed); err != nil {
-		seed = []byte(strconv.FormatInt(time.Now().UTC().UnixNano(), 10))
-	}
-	return &LocalProxyProbeProviderV1{
-		control: control, instance: "core-local-proxy-probe:" + hostresources.Revision(seed)[:32],
-	}
-}
-
-func (*LocalProxyProbeProviderV1) ProviderID() string { return "core-sing-box-local-proxy-probe-v1" }
-func (p *LocalProxyProbeProviderV1) ProviderInstance() string {
-	if p == nil {
-		return ""
-	}
-	return p.instance
-}
-
-func (p *LocalProxyProbeProviderV1) Capability(ctx context.Context, target componenthealth.LocalProxyProbeTargetV1) componenthealth.LocalProxyProbeCapabilityV1 {
-	value := componenthealth.LocalProxyProbeCapabilityV1{
-		ProviderID: p.ProviderID(), ProviderInstance: p.ProviderInstance(), ResourceID: target.ResourceID,
-		EndpointID: target.EndpointID, Protocol: target.Protocol,
-	}
-	if p == nil || p.control == nil || p.control.db == nil {
-		value.ReasonCodes = []string{"CORE_LOCAL_PROXY_PROBE_UNAVAILABLE"}
-		return componenthealth.FinalizeLocalProxyProbeCapabilityV1(value)
-	}
-	snapshot, err := p.snapshotForTarget(ctx, target)
-	if err != nil || !containsLocalProxyProtocol(snapshot.LocalProxy.Protocols, target.Protocol) ||
-		p.validateGuardLease(ctx, target) != nil {
-		value.ReasonCodes = []string{"LOCAL_PROXY_PROBE_UNAVAILABLE"}
-		return componenthealth.FinalizeLocalProxyProbeCapabilityV1(value)
-	}
-	value.Available = true
-	return componenthealth.FinalizeLocalProxyProbeCapabilityV1(value)
-}
-
-func (p *LocalProxyProbeProviderV1) Probe(ctx context.Context, request componenthealth.LocalProxyProbeRequestV1) (componenthealth.LocalProxyProbeObservationV1, error) {
-	capability := p.Capability(ctx, request.Target)
-	if !capability.Available || capability.ProviderInstance != request.ProviderInstance {
-		return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_unavailable")
-	}
-	started := time.Now().UTC().UnixNano()
-	if started < request.NotBeforeUnixNano {
-		return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_boundary_not_reached")
-	}
-	snapshot, err := p.snapshotForTarget(ctx, request.Target)
+// RunTCP verifies the requested proxy transaction and, where configured,
+// rejects both missing and invalid credentials. It returns only the sink
+// revision. The caller owns exact listener and lease admission, a bounded
+// context, and the post-transaction check before accepting any evidence.
+func RunTCP(ctx context.Context, request TCPRequest) (string, error) {
+	config, err := decodeTCPConfig(request.HydratedInbound)
 	if err != nil {
-		return componenthealth.LocalProxyProbeObservationV1{}, err
+		return "", errors.New("local_proxy_probe_configuration_unavailable")
 	}
-	config, err := p.localProxyProbeConfig(ctx, snapshot)
+	server, err := localProxyServerAddress(request.Bind, request.Port)
 	if err != nil {
-		return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_configuration_unavailable")
-	}
-	server, err := localProxyServerAddress(snapshot.Listener)
-	if err != nil {
-		return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_listener_invalid")
+		return "", errors.New("local_proxy_probe_listener_invalid")
 	}
 	dialer := localProxyNetworkDialer{server: server, tlsEnabled: config.tls != nil && config.tls.Enabled}
 	if config.tls != nil {
@@ -101,20 +58,20 @@ func (p *LocalProxyProbeProviderV1) Probe(ctx context.Context, request component
 	positive := false
 	missingDenied, invalidDenied := !authRequired, !authRequired
 	sinkRevision := ""
-	switch request.Target.Protocol {
+	switch request.Protocol {
 	case hostresources.LocalProxyProtocolSOCKS4:
 		user, ok := socks4ProbeUser(config.users)
 		if authRequired && !ok {
-			return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_credentials_unavailable")
+			return "", errors.New("local_proxy_probe_credentials_unavailable")
 		}
 		if authRequired {
 			missingDenied, err = negativeSOCKSProbe(ctx, dialer, server, socks.Version4, "", "")
 			if err != nil {
-				return componenthealth.LocalProxyProbeObservationV1{}, err
+				return "", err
 			}
 			invalidDenied, err = negativeSOCKSProbe(ctx, dialer, server, socks.Version4, invalidProxyCredential(), "")
 			if err != nil {
-				return componenthealth.LocalProxyProbeObservationV1{}, err
+				return "", err
 			}
 		}
 		positive, sinkRevision, err = positiveSOCKSProbe(ctx, dialer, server, socks.Version4, user.Username, "", request.ChallengeRevision)
@@ -126,7 +83,7 @@ func (p *LocalProxyProbeProviderV1) Probe(ctx context.Context, request component
 				invalidDenied, err = negativeSOCKSProbe(ctx, dialer, server, socks.Version5, invalidProxyCredential(), invalidProxyCredential())
 			}
 			if err != nil {
-				return componenthealth.LocalProxyProbeObservationV1{}, err
+				return "", err
 			}
 		}
 		positive, sinkRevision, err = positiveSOCKSProbe(ctx, dialer, server, socks.Version5, user.Username, user.Password, request.ChallengeRevision)
@@ -138,7 +95,7 @@ func (p *LocalProxyProbeProviderV1) Probe(ctx context.Context, request component
 				invalidDenied, err = negativeHTTPConnectProbe(ctx, dialer, server, auth.User{Username: invalidProxyCredential(), Password: invalidProxyCredential()})
 			}
 			if err != nil {
-				return componenthealth.LocalProxyProbeObservationV1{}, err
+				return "", err
 			}
 		}
 		positive, sinkRevision, err = positiveHTTPConnectProbe(ctx, dialer, server, user, request.ChallengeRevision)
@@ -150,11 +107,11 @@ func (p *LocalProxyProbeProviderV1) Probe(ctx context.Context, request component
 				invalidDenied, err = negativeHTTPForwardProbe(ctx, dialer, server, auth.User{Username: invalidProxyCredential(), Password: invalidProxyCredential()})
 			}
 			if err != nil {
-				return componenthealth.LocalProxyProbeObservationV1{}, err
+				return "", err
 			}
 			select {
 			case <-ctx.Done():
-				return componenthealth.LocalProxyProbeObservationV1{}, ctx.Err()
+				return "", ctx.Err()
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
@@ -166,51 +123,21 @@ func (p *LocalProxyProbeProviderV1) Probe(ctx context.Context, request component
 			positive, sinkRevision, err = positiveHTTPForwardProbe(ctx, dialer, server, user, request.ChallengeRevision)
 		}
 	default:
-		return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_protocol_unavailable")
+		return "", errors.New("local_proxy_probe_protocol_unavailable")
 	}
 	if err != nil {
-		return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_transaction_error")
+		return "", errors.New("local_proxy_probe_transaction_error")
 	}
 	if !positive {
-		return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_positive_transaction_failed")
+		return "", errors.New("local_proxy_probe_positive_transaction_failed")
 	}
 	if authRequired && !missingDenied {
-		return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_missing_authentication_denial_failed")
+		return "", errors.New("local_proxy_probe_missing_authentication_denial_failed")
 	}
 	if authRequired && !invalidDenied {
-		return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_invalid_authentication_denial_failed")
+		return "", errors.New("local_proxy_probe_invalid_authentication_denial_failed")
 	}
-	after, err := p.snapshotForTarget(ctx, request.Target)
-	if err != nil || after.ConfigurationRevision != snapshot.ConfigurationRevision ||
-		after.Effective.Revision != snapshot.Effective.Revision || p.validateGuardLease(ctx, request.Target) != nil {
-		return componenthealth.LocalProxyProbeObservationV1{}, errors.New("local_proxy_probe_runtime_drift")
-	}
-	generation := p.nextGeneration(request.MinimumGeneration)
-	probeID := hostresources.Revision(struct {
-		Challenge, Protocol, Sink string
-		Generation                uint64
-		Started                   int64
-	}{request.ChallengeRevision, string(request.Target.Protocol), sinkRevision, generation, started})
-	completed := time.Now().UTC().UnixNano()
-	target := request.Target
-	value := componenthealth.LocalProxyProbeObservationV1{
-		ProviderID: p.ProviderID(), ProviderInstance: p.ProviderInstance(), ResourceID: target.ResourceID,
-		EndpointID: target.EndpointID, Protocol: target.Protocol, ConfigurationRevision: target.ConfigurationRevision,
-		RuntimeRevision: target.RuntimeRevision, FactRevision: target.FactRevision,
-		ListenerObservationRevision: target.ListenerObservationRevision, AuthenticationRevision: target.AuthenticationRevision,
-		TLSRevision: target.TLSRevision, SystemProxyRevision: target.SystemProxyRevision,
-		LeaseID: target.LeaseID, LeaseRevision: target.LeaseRevision, LeaseState: target.LeaseState,
-		OperationID: target.OperationID, OperationRevision: target.OperationRevision,
-		PlanRevision: target.PlanRevision, MarkerRevision: target.MarkerRevision,
-		ChallengeRevision: request.ChallengeRevision, Generation: generation, ProbeID: probeID,
-		StartedUnixNano: started, CompletedUnixNano: completed, ExpiresUnixNano: completed + int64(time.Minute),
-		Passed: true, PositiveTransaction: true, MissingAuthenticationDenied: missingDenied,
-		InvalidAuthenticationDenied: invalidDenied, ExactTarget: true, ExactSink: true, SinkRevision: sinkRevision,
-	}
-	value.ResponderRevision = hostresources.Revision(struct{ Challenge, Probe, Sink string }{
-		value.ChallengeRevision, value.ProbeID, value.SinkRevision,
-	})
-	return componenthealth.FinalizeLocalProxyProbeObservationV1(value), nil
+	return sinkRevision, nil
 }
 
 type localProxyProbeConfigV1 struct {
@@ -218,15 +145,7 @@ type localProxyProbeConfigV1 struct {
 	tls   *option.InboundTLSOptions
 }
 
-func (p *LocalProxyProbeProviderV1) localProxyProbeConfig(ctx context.Context, snapshot InboundFallbackSnapshotV1) (localProxyProbeConfigV1, error) {
-	var inbound model.Inbound
-	if err := p.control.db.WithContext(ctx).Preload("Tls").First(&inbound, snapshot.InboundDatabaseID).Error; err != nil {
-		return localProxyProbeConfigV1{}, err
-	}
-	content, err := p.control.hydratedInboundContent(ctx, &inbound)
-	if err != nil {
-		return localProxyProbeConfigV1{}, err
-	}
+func decodeTCPConfig(content []byte) (localProxyProbeConfigV1, error) {
 	parseContext := coreregistry.Context(context.Background())
 	var parsed option.Inbound
 	if err := parsed.UnmarshalJSONContext(parseContext, content); err != nil {
@@ -239,54 +158,6 @@ func (p *LocalProxyProbeProviderV1) localProxyProbeConfig(ctx context.Context, s
 		return localProxyProbeConfigV1{users: append([]auth.User(nil), typed.Users...), tls: typed.TLS}, nil
 	default:
 		return localProxyProbeConfigV1{}, errors.New("local_proxy_probe_configuration_invalid")
-	}
-}
-
-func (p *LocalProxyProbeProviderV1) snapshotForTarget(ctx context.Context, target componenthealth.LocalProxyProbeTargetV1) (InboundFallbackSnapshotV1, error) {
-	const prefix = "core:inbound:"
-	if !strings.HasPrefix(target.ResourceID, prefix) {
-		return InboundFallbackSnapshotV1{}, errors.New("local_proxy_probe_resource_invalid")
-	}
-	id64, err := strconv.ParseUint(strings.TrimPrefix(target.ResourceID, prefix), 10, 64)
-	if err != nil || id64 == 0 {
-		return InboundFallbackSnapshotV1{}, errors.New("local_proxy_probe_resource_invalid")
-	}
-	snapshot, err := p.control.Snapshot(ctx, uint(id64))
-	if err != nil {
-		return InboundFallbackSnapshotV1{}, err
-	}
-	if snapshot.ResourceID != target.ResourceID || snapshot.ConfigurationRevision != target.ConfigurationRevision ||
-		snapshot.Effective.Revision != target.RuntimeRevision || !snapshot.LocalProxy.Candidate ||
-		!snapshot.Effective.ConfigurationProven || !snapshot.Effective.Present {
-		return InboundFallbackSnapshotV1{}, errors.New("local_proxy_probe_revision_drift")
-	}
-	return snapshot, nil
-}
-
-func (p *LocalProxyProbeProviderV1) validateGuardLease(ctx context.Context, target componenthealth.LocalProxyProbeTargetV1) error {
-	var row model.InboundEndpointLease
-	if err := p.control.db.WithContext(ctx).Where("lease_id = ?", target.LeaseID).First(&row).Error; err != nil {
-		return err
-	}
-	if row.ProviderID != target.ProviderID || row.ResourceID != target.ResourceID || row.EndpointID != target.EndpointID ||
-		row.LeaseRevision != target.LeaseRevision || row.State != string(target.LeaseState) ||
-		row.ExpiresAtUnix <= time.Now().UTC().Unix() ||
-		(row.State != string(hostresources.EndpointLeaseMutationPending) && row.State != string(hostresources.EndpointLeaseActive)) {
-		return errors.New("local_proxy_probe_guard_lease_drift")
-	}
-	return nil
-}
-
-func (p *LocalProxyProbeProviderV1) nextGeneration(minimum uint64) uint64 {
-	for {
-		current := p.generation.Load()
-		next := current + 1
-		if next < minimum {
-			next = minimum
-		}
-		if p.generation.CompareAndSwap(current, next) {
-			return next
-		}
 	}
 }
 
@@ -321,12 +192,12 @@ func (localProxyNetworkDialer) ListenPacket(context.Context, M.Socksaddr) (net.P
 	return nil, errors.New("local_proxy_probe_udp_dial_rejected")
 }
 
-func localProxyServerAddress(listener ListenerShapeV1) (M.Socksaddr, error) {
-	host := strings.TrimSpace(listener.Bind)
-	if host == "" || host == "*" || host == "0.0.0.0" || host == "::" || listener.Port == 0 {
+func localProxyServerAddress(bind string, port uint16) (M.Socksaddr, error) {
+	host := strings.TrimSpace(bind)
+	if host == "" || host == "*" || host == "0.0.0.0" || host == "::" || port == 0 {
 		return M.Socksaddr{}, errors.New("local_proxy_probe_listener_invalid")
 	}
-	address := M.ParseSocksaddrHostPort(host, listener.Port)
+	address := M.ParseSocksaddrHostPort(host, port)
 	if !address.IsValid() {
 		return M.Socksaddr{}, errors.New("local_proxy_probe_listener_invalid")
 	}
@@ -582,16 +453,4 @@ func invalidProxyCredential() string {
 	return "invalid-" + hostresources.Revision(seed)[:24]
 }
 
-func containsLocalProxyProtocol(protocols []string, wanted hostresources.LocalProxyProtocolV1) bool {
-	for _, protocol := range protocols {
-		if protocol == string(wanted) {
-			return true
-		}
-	}
-	return false
-}
-
-var (
-	_ componenthealth.LocalProxyProbeProviderV1 = (*LocalProxyProbeProviderV1)(nil)
-	_ N.Dialer                                  = localProxyNetworkDialer{}
-)
+var _ N.Dialer = localProxyNetworkDialer{}
