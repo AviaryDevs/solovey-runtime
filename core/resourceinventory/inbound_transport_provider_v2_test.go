@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	hostresources "github.com/AviaryDevs/solovey-ui/componenthost/resources"
-	"github.com/AviaryDevs/solovey-ui/service/coreinboundcontrol"
+	hostresources "github.com/AviaryDevs/solovey-host/componenthost/resources"
+	coreinboundcontrol "github.com/AviaryDevs/solovey-host/coreruntime/inboundcontrol"
 )
 
 func transportProviderFixture(inboundType, class string, networks []string) (coreinboundcontrol.InboundFallbackSnapshotV1, coreinboundcontrol.CoreRuntimeIdentityV1, coreinboundcontrol.QUICBuildFeatureV1) {
@@ -26,7 +26,7 @@ func transportProviderFixture(inboundType, class string, networks []string) (cor
 
 func TestTransportProviderU2H2IsUnsupportedWithoutPinnedRegistryProof(t *testing.T) {
 	snapshot, identity, quic := transportProviderFixture("h2", "QUIC_NATIVE", []string{"udp"})
-	fact := transportCapabilityV2(snapshot, identity, quic, time.Unix(1000, 0))
+	fact := ProjectInboundTransportV2(snapshot, identity, quic, time.Unix(1000, 0))
 	if fact.StrategyClass != hostresources.TransportUnsupported || fact.ActionableDirectUDPSocket || !slices.Contains(fact.ReasonCodes, "UNSUPPORTED_NO_PINNED_H2_INBOUND") {
 		t.Fatalf("unexpected H2 disposition: %#v", fact)
 	}
@@ -36,7 +36,7 @@ func TestTransportProviderU8AssociationNeverClaimsPublicUDPListener(t *testing.T
 	for _, inboundType := range []string{"socks", "mixed"} {
 		snapshot, identity, quic := transportProviderFixture(inboundType, "PROXY_UDP_ASSOCIATION", []string{"tcp"})
 		snapshot.UDPTransport.DependentAssociation = true
-		fact := transportCapabilityV2(snapshot, identity, quic, time.Unix(1000, 0))
+		fact := ProjectInboundTransportV2(snapshot, identity, quic, time.Unix(1000, 0))
 		if fact.StrategyClass != hostresources.TransportProxyUDPAssociation || fact.ActionableDirectUDPSocket || slices.Contains(fact.EffectiveNetworks, hostresources.NetworkUDP) {
 			t.Fatalf("%s escaped association boundary: %#v", inboundType, fact)
 		}
@@ -46,7 +46,7 @@ func TestTransportProviderU8AssociationNeverClaimsPublicUDPListener(t *testing.T
 func TestTransportProviderU9Port53DoesNotInferDNSService(t *testing.T) {
 	snapshot, identity, quic := transportProviderFixture("direct", "PLAIN_UDP", []string{"udp"})
 	snapshot.Listener.Port = 53
-	fact := transportCapabilityV2(snapshot, identity, quic, time.Unix(1000, 0))
+	fact := ProjectInboundTransportV2(snapshot, identity, quic, time.Unix(1000, 0))
 	if fact.StrategyClass == hostresources.TransportDNSServiceUnknown || fact.InboundType != "direct" {
 		t.Fatalf("port-only DNS inference occurred: %#v", fact)
 	}
@@ -55,7 +55,7 @@ func TestTransportProviderU9Port53DoesNotInferDNSService(t *testing.T) {
 func TestTransportProviderQUICRequiresExactBuildAttestation(t *testing.T) {
 	snapshot, identity, quic := transportProviderFixture("tuic", "QUIC_NATIVE", []string{"udp"})
 	quic.State = coreinboundcontrol.BuildFeatureUnavailable
-	fact := transportCapabilityV2(snapshot, identity, quic, time.Unix(1000, 0))
+	fact := ProjectInboundTransportV2(snapshot, identity, quic, time.Unix(1000, 0))
 	if fact.ActionableDirectUDPSocket || fact.BuildFeature.State != hostresources.RuntimeFeatureUnavailable || !slices.Contains(fact.ReasonCodes, "BLOCKED_BUILD_FEATURE") {
 		t.Fatalf("unattested QUIC became actionable: %#v", fact)
 	}
@@ -78,7 +78,7 @@ func TestTransportProviderSliceOneActionabilityMatchesOwnedHealthProviders(t *te
 	} {
 		t.Run(test.inbound+"/"+test.class, func(t *testing.T) {
 			snapshot, identity, quic := transportProviderFixture(test.inbound, test.class, []string{"udp"})
-			fact := transportCapabilityV2(snapshot, identity, quic, time.Unix(1000, 0))
+			fact := ProjectInboundTransportV2(snapshot, identity, quic, time.Unix(1000, 0))
 			if fact.ActionableDirectUDPSocket != test.actionable || test.reason != "" && !slices.Contains(fact.ReasonCodes, test.reason) {
 				t.Fatalf("actionability mismatch: %#v", fact)
 			}
@@ -91,7 +91,7 @@ func TestTransportProviderTUICKeepsAuthenticationTLSAndQUICOwnershipInCoreFacts(
 	snapshot.UDPTransport.ProtocolOwnedZeroRTT = true
 	snapshot.UDPTransport.ProtocolOwnedMigration = true
 	snapshot.UDPTransport.ProtocolOwnedCID = true
-	fact := transportCapabilityV2(snapshot, identity, quic, time.Unix(1000, 0))
+	fact := ProjectInboundTransportV2(snapshot, identity, quic, time.Unix(1000, 0))
 	if !fact.AuthenticationPresent || !fact.TLSPresent || !fact.ProtocolOwnedZeroRTT || !fact.ProtocolOwnedMigration || !fact.ProtocolOwnedCID || fact.ActionableDirectUDPSocket {
 		t.Fatalf("TUIC ownership escaped core boundary: %#v", fact)
 	}

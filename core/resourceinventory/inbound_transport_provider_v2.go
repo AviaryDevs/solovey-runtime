@@ -1,50 +1,15 @@
 package resourceinventory
 
 import (
-	"context"
-	"fmt"
 	"strings"
 	"time"
 
-	hostresources "github.com/AviaryDevs/solovey-ui/componenthost/resources"
-	"github.com/AviaryDevs/solovey-ui/service/coreinboundcontrol"
-	"gorm.io/gorm"
+	hostresources "github.com/AviaryDevs/solovey-host/componenthost/resources"
+	coreinboundcontrol "github.com/AviaryDevs/solovey-host/coreruntime/inboundcontrol"
 )
 
-type CoreInboundTransportProviderV2 struct {
-	db      *gorm.DB
-	control *coreinboundcontrol.Service
-}
-
-func NewCoreInboundTransportProviderV2(db *gorm.DB, control *coreinboundcontrol.Service) *CoreInboundTransportProviderV2 {
-	return &CoreInboundTransportProviderV2{db: db, control: control}
-}
-func (*CoreInboundTransportProviderV2) ProviderID() string { return "core-sing-box-inbounds-v2" }
-
-func (p *CoreInboundTransportProviderV2) InboundTransportCapabilitiesV2(ctx context.Context, now time.Time) ([]hostresources.InboundTransportCapabilityV2, error) {
-	if p == nil || p.db == nil {
-		return nil, fmt.Errorf("inbound transport database is unavailable")
-	}
-	if p.control == nil {
-		return nil, fmt.Errorf("inbound transport control is unavailable")
-	}
-	snapshots, err := p.control.ListSnapshots(ctx, hostresources.MaxInboundTransportFactsV2+1)
-	if err != nil {
-		return nil, err
-	}
-	if len(snapshots) > hostresources.MaxInboundTransportFactsV2 {
-		return nil, fmt.Errorf("inbound transport cardinality exceeded")
-	}
-	identity := p.control.Identity(ctx)
-	quic := coreinboundcontrol.ReadQUICBuildFeatureV1(identity)
-	result := make([]hostresources.InboundTransportCapabilityV2, 0, len(snapshots))
-	for _, snapshot := range snapshots {
-		result = append(result, transportCapabilityV2(snapshot, identity, quic, now))
-	}
-	return result, nil
-}
-
-func transportCapabilityV2(snapshot coreinboundcontrol.InboundFallbackSnapshotV1, identity coreinboundcontrol.CoreRuntimeIdentityV1, quic coreinboundcontrol.QUICBuildFeatureV1, now time.Time) hostresources.InboundTransportCapabilityV2 {
+// ProjectInboundTransportV2 binds transport semantics to supplied build and runtime facts.
+func ProjectInboundTransportV2(snapshot coreinboundcontrol.InboundFallbackSnapshotV1, identity coreinboundcontrol.CoreRuntimeIdentityV1, quic coreinboundcontrol.QUICBuildFeatureV1, now time.Time) hostresources.InboundTransportCapabilityV2 {
 	observed := now.UTC()
 	if observed.IsZero() {
 		observed = time.Now().UTC()

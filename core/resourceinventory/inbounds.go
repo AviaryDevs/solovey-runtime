@@ -1,46 +1,19 @@
+// Package resourceinventory projects admitted local Core observations into host
+// resource facts. Callers supply already read state; it owns no store or worker.
 package resourceinventory
 
 import (
-	"context"
-	"fmt"
 	"strings"
 	"time"
 
-	hostresources "github.com/AviaryDevs/solovey-ui/componenthost/resources"
-	"github.com/AviaryDevs/solovey-ui/service/coreinboundcontrol"
-	"gorm.io/gorm"
+	"github.com/AviaryDevs/solovey-host/componenthost/deploymentidentity"
+	hostresources "github.com/AviaryDevs/solovey-host/componenthost/resources"
+	coreinboundcontrol "github.com/AviaryDevs/solovey-host/coreruntime/inboundcontrol"
 )
 
-type inboundContributor struct {
-	db      *gorm.DB
-	control *coreinboundcontrol.Service
-}
-
-func (inboundContributor) Owner() string { return "core" }
-
-func (c inboundContributor) ListProtectableResources(ctx context.Context) ([]hostresources.ProtectableResource, error) {
-	if c.db == nil {
-		return nil, fmt.Errorf("inbound database is unavailable")
-	}
-	if c.control == nil {
-		return nil, fmt.Errorf("inbound control is unavailable")
-	}
-	snapshots, err := c.control.ListSnapshots(ctx, hostresources.MaxResourceFacts+1)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]hostresources.ProtectableResource, 0, len(snapshots))
-	for _, snapshot := range snapshots {
-		result = append(result, inboundResource(snapshot))
-	}
-	return result, nil
-}
-
-func inboundResource(snapshot coreinboundcontrol.InboundFallbackSnapshotV1) hostresources.ProtectableResource {
-	return inboundResourceAt(snapshot, time.Now())
-}
-
-func inboundResourceAt(snapshot coreinboundcontrol.InboundFallbackSnapshotV1, observedAt time.Time) hostresources.ProtectableResource {
+// ProjectInbound attaches configured intent and endpoint facts to a typed Core
+// snapshot. The supplied application identity is expected, not observed.
+func ProjectInbound(snapshot coreinboundcontrol.InboundFallbackSnapshotV1, expectedOwner deploymentidentity.ExpectedApplicationOwnerV1, observedAt time.Time) hostresources.ProtectableResource {
 	normalized := hostresources.NormalizeListen(snapshot.Listener.Bind)
 	warnings := make([]string, 0, len(snapshot.ReasonCodes)+len(snapshot.Effective.ReasonCodes))
 	for _, reason := range snapshot.ReasonCodes {
@@ -52,7 +25,6 @@ func inboundResourceAt(snapshot coreinboundcontrol.InboundFallbackSnapshotV1, ob
 	warnings = uniqueStrings(warnings)
 	canFallback := capabilityValue(snapshot.Capability.Disposition)
 	protocol := protocolForNetwork(snapshot.Listener.Network, snapshot.Type)
-	expectedOwner := expectedApplicationOwner()
 	resource := hostresources.ProtectableResource{
 		ID:         snapshot.ResourceID,
 		Kind:       "inbound",
@@ -200,4 +172,11 @@ func uniqueStrings(values []string) []string {
 		result = append(result, value)
 	}
 	return result
+}
+
+func tlsMode(enabled bool) string {
+	if enabled {
+		return "configured"
+	}
+	return "disabled"
 }
