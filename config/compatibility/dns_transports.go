@@ -9,20 +9,14 @@ import (
 	"unicode"
 
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
+	"github.com/AviaryDevs/solovey-runtime/config/dnssections"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
 	"github.com/sagernet/sing-box/option"
 )
 
 // DNSTransportSections decodes the selected configuration sections without IO.
 func DNSTransportSections(config []byte) (servers, services []map[string]json.RawMessage) {
-	var root, dns dnsObject
-	if json.Unmarshal(config, &root) != nil {
-		return
-	}
-	_ = json.Unmarshal(root["dns"], &dns)
-	_ = json.Unmarshal(dns["servers"], &servers)
-	_ = json.Unmarshal(root["services"], &services)
-	return
+	return dnssections.DNSTransportSections(config)
 }
 
 // DNSSelectedTransportFindings validates portable configuration identities.
