@@ -34,3 +34,9 @@ Ordered local entity application and its regression suite came from the
 [Product apply sources](https://github.com/AviaryDevs/solovey-ui/tree/808c20303149d8ce8ccdff4700b228ee7b40bbef/internal/singbox/apply).
 The import preserves original authorship and the source commit reference;
 the relocation is byte-identical and precedes the persistence adapter change.
+
+Core TCP proxy and Shadowsocks UDP challenge transactions and tests came from
+[Panel Core inbound control](https://github.com/AviaryDevs/solovey-ui/tree/8e8fc19079f0ae69774f78489910d6f4d1568ef9/service/coreinboundcontrol).
+The filtered ancestry and the byte-identical relocation retain the original
+authors, dates and `Original-Commit` trailers. Admission and storage tests
+remain with the Panel consumer.

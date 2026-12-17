@@ -19,6 +19,11 @@ The consumer supplies its log and IP observation adapters, the owned cache
 directory, and trusted build input for provider source verification. Runtime
 does not use a Panel store, install an engine or grant caller authority.
 
+`core/localproxyprobe` executes SOCKS, HTTP proxy and Shadowsocks challenges
+through an already admitted Core listener and an ephemeral loopback sink.
+The caller still owns listener and lease admission, credential hydration,
+pre/post execution revision checks and evidence publication.
+
 Run independent owner checks with `GOWORK=off`, `go mod verify`, and the race
 test matrix in [Runtime source CI](.github/workflows/source.yml). The matrix
 uses the actual Official and Extended feature tags, including QUIC. Extended

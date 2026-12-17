@@ -3,6 +3,7 @@ name: Runtime source
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -32,16 +33,26 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the fallback shape source history
+      - name: Verify fallback shape and local probe source history
         shell: bash
         run: |
           git merge-base --is-ancestor c335ef0e54f13dc471efa3e8db6674798d735ccc HEAD
           git merge-base --is-ancestor 96dcb9d41af93d7fbaea10384eac1584bceb4c2a HEAD
+          git merge-base --is-ancestor a101d89edbe6cfdaf6f29223b5b466846a0cce8b HEAD
+          git merge-base --is-ancestor 1b063536badbf44cff743b68aeeeaf5a2eb08c19 HEAD
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version-file: go.mod
           cache-dependency-path: ${{ matrix.provider.sums }}
       - run: go mod verify
+      - name: Verify probe dependency boundaries
+        shell: bash
+        run: |
+          packages=$(go list -deps -test -tags "$RUNTIME_TAGS" ./core/localproxyprobe)
+          if grep -E '^github\.com/AviaryDevs/(solovey-(ui|node|backend|frontend)|solovey-component-[^/]+)(/|$)' <<<"$packages"; then
+            echo 'Local challenge transactions must not depend on product or component adapters' >&2
+            exit 1
+          fi
       - name: Test the selected provider and feature tags
         shell: bash
         run: go test -race -count=1 -timeout=10m -tags "$RUNTIME_TAGS" ./...
