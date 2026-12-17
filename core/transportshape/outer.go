@@ -1,16 +1,15 @@
-package outbounds
+package transportshape
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
 	"github.com/AviaryDevs/solovey-host/network/intent"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	"github.com/AviaryDevs/solovey-ui/internal/zapretactivation"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/sip003"
@@ -18,66 +17,66 @@ import (
 	"github.com/sagernet/sing/common/json/badoption"
 )
 
-type zapretXHTTPTLS struct {
+type xhttpTLS struct {
 	Enabled bool                       `json:"enabled"`
 	ALPN    badoption.Listable[string] `json:"alpn"`
 }
 
-func (tls *zapretXHTTPTLS) outerNetwork() zapretactivation.OuterNetwork {
+func (tls *xhttpTLS) outerNetwork() OuterNetwork {
 	// The pinned XHTTP client selects HTTP/3 when the first TLS ALPN is h3.
 	if tls != nil && tls.Enabled && len(tls.ALPN) != 0 && tls.ALPN[0] == "h3" {
-		return zapretactivation.OuterUDP
+		return OuterUDP
 	}
-	return zapretactivation.OuterTCP
+	return OuterTCP
 }
 
-// Identify the pinned provider's outer network scope. The logical network
+// ProjectOutbound identifies the selected provider's outer network scope. The logical network
 // requested through a proxy may differ from the socket opened by this dialer.
-func zapretOuterSocket(row model.Outbound) (zapretactivation.OuterSocket, error) {
-	var socket zapretactivation.OuterSocket
-	fail := func(reason string) (zapretactivation.OuterSocket, error) {
-		return socket, fmt.Errorf("%w: %s", ErrZapretPacketPathUnqualified, reason)
+func ProjectOutbound(kind string, raw json.RawMessage) (OuterSocket, error) {
+	var socket OuterSocket
+	fail := func(reason string) (OuterSocket, error) {
+		return socket, errors.New(reason)
 	}
 	var server option.ServerOptions
-	var network zapretactivation.OuterNetwork
+	var network OuterNetwork
 	var hysteriaPorts []string
 	var portRanges []intent.PortInterval
-	switch row.Type {
+	switch kind {
 	case C.TypeDirect:
 		return socket, nil
 	case C.TypeNaive:
-		if !registry.Resolve("outbounds", row.Type).Available() {
+		if !registry.Resolve("outbounds", kind).Available() {
 			return fail("Naive requires a Core with native Cronet outbound support")
 		}
-		native, err := zapretNaiveOuterSocket(row.Options)
+		native, err := naiveOuterSocket(raw)
 		if err != nil {
 			return fail(err.Error())
 		}
 		return native, nil
 	case C.TypeHTTP, C.TypeAnyTLS, C.TypeShadowTLS, C.TypeSSH, C.TypeSnell, C.TypeTUIC:
-		if row.Type == C.TypeTUIC && !C.WithQUIC {
+		if kind == C.TypeTUIC && !C.WithQUIC {
 			return fail("this Core build does not support TUIC")
 		}
-		if err := json.Unmarshal(row.Options, &server); err != nil {
+		if err := json.Unmarshal(raw, &server); err != nil {
 			return fail("invalid fixed proxy endpoint")
 		}
 	case "trusttunnel":
-		if !registry.Resolve("outbounds", row.Type).Available() {
+		if !registry.Resolve("outbounds", kind).Available() {
 			return fail("TrustTunnel requires Shtorm Extended with TrustTunnel support")
 		}
 		var native struct {
 			option.ServerOptions
 			QUIC bool `json:"quic"`
 		}
-		if err := sbjson.Unmarshal(row.Options, &native); err != nil {
+		if err := sbjson.Unmarshal(raw, &native); err != nil {
 			return fail("invalid TrustTunnel endpoint or QUIC option")
 		}
-		server, network = native.ServerOptions, zapretactivation.OuterTCP
+		server, network = native.ServerOptions, OuterTCP
 		if native.QUIC {
-			network = zapretactivation.OuterUDP
+			network = OuterUDP
 		}
 	case "mieru":
-		if !registry.Resolve("outbounds", row.Type).Available() {
+		if !registry.Resolve("outbounds", kind).Available() {
 			return fail("Mieru requires Shtorm Extended with Mieru support")
 		}
 		var native struct {
@@ -85,31 +84,31 @@ func zapretOuterSocket(row model.Outbound) (zapretactivation.OuterSocket, error)
 			Transport string                     `json:"transport"`
 			Ports     badoption.Listable[string] `json:"server_ports"`
 		}
-		if err := sbjson.Unmarshal(row.Options, &native); err != nil {
+		if err := sbjson.Unmarshal(raw, &native); err != nil {
 			return fail("invalid Mieru endpoint or transport")
 		}
 		server = native.ServerOptions
 		switch native.Transport {
 		case "TCP":
-			network = zapretactivation.OuterTCP
+			network = OuterTCP
 		case "UDP":
-			network = zapretactivation.OuterUDP
+			network = OuterUDP
 		default:
 			return fail("Mieru transport must be TCP or UDP")
 		}
 		var err error
-		portRanges, err = zapretMieruPortRanges(server.ServerPort, native.Ports)
+		portRanges, err = mieruPortRanges(server.ServerPort, native.Ports)
 		if err != nil {
 			return fail(err.Error())
 		}
 	case "sudoku":
-		if !registry.Resolve("outbounds", row.Type).Available() {
+		if !registry.Resolve("outbounds", kind).Available() {
 			return fail("Sudoku requires Shtorm Extended with Sudoku support")
 		}
-		if err := json.Unmarshal(row.Options, &server); err != nil {
+		if err := json.Unmarshal(raw, &server); err != nil {
 			return fail("invalid Sudoku endpoint")
 		}
-		network = zapretactivation.OuterTCP
+		network = OuterTCP
 	case C.TypeVLESS, C.TypeVMess, C.TypeTrojan:
 		var native struct {
 			option.ServerOptions
@@ -117,16 +116,16 @@ func zapretOuterSocket(row model.Outbound) (zapretactivation.OuterSocket, error)
 				Type     string `json:"type"`
 				Download *struct {
 					option.ServerOptions
-					Detour string          `json:"detour"`
-					TLS    *zapretXHTTPTLS `json:"tls"`
+					Detour string    `json:"detour"`
+					TLS    *xhttpTLS `json:"tls"`
 				} `json:"download"`
 			} `json:"transport"`
-			TLS *zapretXHTTPTLS `json:"tls"`
+			TLS *xhttpTLS `json:"tls"`
 		}
-		if err := sbjson.Unmarshal(row.Options, &native); err != nil {
+		if err := sbjson.Unmarshal(raw, &native); err != nil {
 			return fail("invalid proxy transport")
 		}
-		server, network = native.ServerOptions, zapretactivation.OuterTCP
+		server, network = native.ServerOptions, OuterTCP
 		if native.Transport != nil {
 			switch native.Transport.Type {
 			case C.V2RayTransportTypeHTTP, C.V2RayTransportTypeWebsocket, C.V2RayTransportTypeGRPC, C.V2RayTransportTypeHTTPUpgrade:
@@ -134,12 +133,12 @@ func zapretOuterSocket(row model.Outbound) (zapretactivation.OuterSocket, error)
 				if !C.WithQUIC {
 					return fail("this Core build does not support the QUIC transport")
 				}
-				network = zapretactivation.OuterUDP
+				network = OuterUDP
 			case "mkcp":
 				if !registry.ResolveTransport(native.Transport.Type).Available() {
 					return fail("mKCP is unavailable in this Core build")
 				}
-				network = zapretactivation.OuterUDP
+				network = OuterUDP
 			case "xhttp":
 				if !registry.ResolveTransport(native.Transport.Type).Available() {
 					return fail("XHTTP is unavailable in this Core build")
@@ -159,7 +158,7 @@ func zapretOuterSocket(row model.Outbound) (zapretactivation.OuterSocket, error)
 		}
 	case C.TypeSOCKS:
 		var native option.SOCKSOutboundOptions
-		if err := json.Unmarshal(row.Options, &native); err != nil {
+		if err := json.Unmarshal(raw, &native); err != nil {
 			return fail("invalid SOCKS proxy endpoint")
 		}
 		switch native.Version {
@@ -175,10 +174,10 @@ func zapretOuterSocket(row model.Outbound) (zapretactivation.OuterSocket, error)
 		server = native.ServerOptions
 	case C.TypeShadowsocks:
 		var native option.ShadowsocksOutboundOptions
-		if err := json.Unmarshal(row.Options, &native); err != nil {
+		if err := json.Unmarshal(raw, &native); err != nil {
 			return fail("invalid Shadowsocks proxy endpoint")
 		}
-		outer, err := zapretShadowsocksNetwork(native)
+		outer, err := shadowsocksNetwork(native)
 		if err != nil {
 			return fail(err.Error())
 		}
@@ -188,7 +187,7 @@ func zapretOuterSocket(row model.Outbound) (zapretactivation.OuterSocket, error)
 			return fail("this Core build does not support Hysteria")
 		}
 		var native option.HysteriaOutboundOptions
-		if err := sbjson.Unmarshal(row.Options, &native); err != nil {
+		if err := sbjson.Unmarshal(raw, &native); err != nil {
 			return fail("invalid Hysteria proxy endpoint")
 		}
 		server, hysteriaPorts = native.ServerOptions, native.ServerPorts
@@ -197,7 +196,7 @@ func zapretOuterSocket(row model.Outbound) (zapretactivation.OuterSocket, error)
 			return fail("this Core build does not support Hysteria2")
 		}
 		var native option.Hysteria2OutboundOptions
-		if err := sbjson.Unmarshal(row.Options, &native); err != nil {
+		if err := sbjson.Unmarshal(raw, &native); err != nil {
 			return fail("invalid Hysteria2 proxy endpoint")
 		}
 		if native.Realm != nil {
@@ -209,7 +208,7 @@ func zapretOuterSocket(row model.Outbound) (zapretactivation.OuterSocket, error)
 	}
 	if len(hysteriaPorts) != 0 {
 		var err error
-		portRanges, err = zapretHysteriaHopRanges(hysteriaPorts)
+		portRanges, err = hysteriaHopRanges(hysteriaPorts)
 		if err != nil {
 			return fail(err.Error())
 		}
@@ -218,43 +217,43 @@ func zapretOuterSocket(row model.Outbound) (zapretactivation.OuterSocket, error)
 	if !address.IsValid() || (len(portRanges) == 0 && server.ServerPort == 0) {
 		return fail("set a valid proxy server and an explicit outer port")
 	}
-	family := zapretactivation.FamilyFromProfile
+	family := FamilyFromProfile
 	if ip := address.Addr.Unmap(); ip.IsValid() {
 		if ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsLoopback() {
 			return fail("the proxy endpoint must be reachable over the admitted egress, not a local or scoped address")
 		}
 		if ip.Is4() {
-			family = zapretactivation.FamilyIPv4
+			family = FamilyIPv4
 		} else {
-			family = zapretactivation.FamilyIPv6
+			family = FamilyIPv6
 		}
 	}
-	socket = zapretactivation.OuterSocket{Kind: row.Type, Family: family, Network: network, PortRanges: portRanges}
+	socket = OuterSocket{Kind: kind, Family: family, Network: network, PortRanges: portRanges}
 	if len(portRanges) == 0 {
 		socket.Port = server.ServerPort
 	}
 	return socket, nil
 }
 
-func zapretNaiveOuterSocket(raw json.RawMessage) (zapretactivation.OuterSocket, error) {
+func naiveOuterSocket(raw json.RawMessage) (OuterSocket, error) {
 	var native option.NaiveOutboundOptions
 	if err := sbjson.Unmarshal(raw, &native); err != nil {
-		return zapretactivation.OuterSocket{}, fmt.Errorf("invalid Naive endpoint or QUIC option")
+		return OuterSocket{}, fmt.Errorf("invalid Naive endpoint or QUIC option")
 	}
 	endpoint := native.ServerOptions.Build()
 	if native.ServerPort == 0 || !endpoint.Addr.Is4() || !endpoint.Addr.IsGlobalUnicast() || endpoint.Addr.IsLoopback() {
-		return zapretactivation.OuterSocket{}, fmt.Errorf("the qualified Naive path requires a reachable IPv4 proxy address and explicit port")
+		return OuterSocket{}, fmt.Errorf("the qualified Naive path requires a reachable IPv4 proxy address and explicit port")
 	}
 	// Cronet also probes IPv6 reachability with a separate UDP socket.
 	// An IPv4 grant must not admit that socket along with the proxy transport.
-	network := zapretactivation.OuterTCP
+	network := OuterTCP
 	if native.QUIC {
-		network = zapretactivation.OuterUDP
+		network = OuterUDP
 	}
-	return zapretactivation.OuterSocket{Kind: C.TypeNaive, Port: native.ServerPort, Family: zapretactivation.FamilyIPv4, Network: network}, nil
+	return OuterSocket{Kind: C.TypeNaive, Port: native.ServerPort, Family: FamilyIPv4, Network: network}, nil
 }
 
-func zapretShadowsocksNetwork(options option.ShadowsocksOutboundOptions) (zapretactivation.OuterNetwork, error) {
+func shadowsocksNetwork(options option.ShadowsocksOutboundOptions) (OuterNetwork, error) {
 	if options.Plugin != "" {
 		args, err := sip003.ParsePluginOptions(options.PluginOptions)
 		if err != nil {
@@ -273,7 +272,7 @@ func zapretShadowsocksNetwork(options option.ShadowsocksOutboundOptions) (zapret
 					if !C.WithQUIC {
 						return "", fmt.Errorf("this Core build does not support the Shadowsocks QUIC plugin mode")
 					}
-					return zapretactivation.OuterUDP, nil
+					return OuterUDP, nil
 				default:
 					return "", fmt.Errorf("v2ray-plugin requires WebSocket or QUIC mode")
 				}
@@ -284,14 +283,14 @@ func zapretShadowsocksNetwork(options option.ShadowsocksOutboundOptions) (zapret
 	}
 	// Multiplex and UoT send logical UDP through the stream transport.
 	if (options.UDPOverTCP != nil && options.UDPOverTCP.Enabled) || (options.Multiplex != nil && options.Multiplex.Enabled) {
-		return zapretactivation.OuterTCP, nil
+		return OuterTCP, nil
 	}
-	return zapretactivation.OuterTCPUDP, nil
+	return OuterTCPUDP, nil
 }
 
 // Mieru may select any configured port, including the fixed port when
 // ranges are present. Project the same set without expanding each range.
-func zapretMieruPortRanges(port uint16, configured []string) ([]intent.PortInterval, error) {
+func mieruPortRanges(port uint16, configured []string) ([]intent.PortInterval, error) {
 	if len(configured) == 0 {
 		return nil, nil
 	}
@@ -313,7 +312,7 @@ func zapretMieruPortRanges(port uint16, configured []string) ([]intent.PortInter
 
 // Use the pinned sing-quic range semantics without expanding each range to
 // individual ports. Keep the original list intact in the runtime options.
-func zapretHysteriaHopRanges(configured []string) ([]intent.PortInterval, error) {
+func hysteriaHopRanges(configured []string) ([]intent.PortInterval, error) {
 	if len(configured) == 0 {
 		return nil, nil
 	}
