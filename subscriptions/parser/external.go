@@ -8,36 +8,34 @@ import (
 	"strings"
 
 	composition "github.com/AviaryDevs/solovey-runtime/config/groupcomposition"
+	suburi "github.com/AviaryDevs/solovey-runtime/subscriptions/uri"
 	"github.com/AviaryDevs/solovey-runtime/util/jsonfields"
-	suburi "github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri"
-	logger "github.com/AviaryDevs/solovey-ui/logger"
-	"github.com/AviaryDevs/solovey-ui/util/common"
 	"github.com/sagernet/sing-box/option"
 )
 
 type LinkParser func(link string, index int) (*map[string]interface{}, string, error)
 
-func ParseExternalOutbounds(data string, parseLink LinkParser) ([]map[string]interface{}, error) {
+func (s SourceParser) ParseExternalOutbounds(data string, parseLink LinkParser) ([]map[string]interface{}, error) {
 	data = strings.TrimSpace(data)
 	if data == "" {
-		return nil, common.NewError("no result")
+		return nil, errors.New("no result")
 	}
 	if strings.HasPrefix(data, "{") && strings.HasSuffix(data, "}") {
-		return parseSingBoxConfigOutbounds(data)
+		return s.parseSingBoxConfigOutbounds(data)
 	}
 	return parseExternalLinkOutbounds(data, parseLink)
 }
 
-func parseSingBoxConfigOutbounds(data string) ([]map[string]interface{}, error) {
+func (s SourceParser) parseSingBoxConfigOutbounds(data string) ([]map[string]interface{}, error) {
 	var jsonData map[string]interface{}
 	if err := json.Unmarshal([]byte(data), &jsonData); err != nil {
-		logger.Warning("sub: Error unmarshalling JSON:", err)
+		s.warn("sub: Error unmarshalling JSON:", err)
 		return nil, err
 	}
 	outbounds, ok := jsonData["outbounds"].([]any)
 	if !ok {
-		logger.Warning("sub: missing outbounds field")
-		return nil, common.NewError("invalid subscription: missing outbounds")
+		s.warn("sub: missing outbounds field")
+		return nil, errors.New("invalid subscription: missing outbounds")
 	}
 
 	result := make([]map[string]interface{}, 0, len(outbounds))
@@ -74,7 +72,7 @@ func parseSingBoxConfigOutbounds(data string) ([]map[string]interface{}, error) 
 		}
 	}
 	if len(result) == 0 {
-		return nil, common.NewError("no result")
+		return nil, errors.New("no result")
 	}
 	return result, nil
 }
@@ -85,7 +83,7 @@ func parseExternalLinkOutbounds(data string, parseLink LinkParser) ([]map[string
 
 func ParseExternalLinkOutbounds(data string, parseLink LinkParser) ([]map[string]interface{}, error) {
 	if parseLink == nil {
-		return nil, common.NewError("subscription link parser is not configured")
+		return nil, errors.New("subscription link parser is not configured")
 	}
 	result := make([]map[string]interface{}, 0)
 	for _, link := range strings.Split(data, "\n") {
@@ -99,20 +97,20 @@ func ParseExternalLinkOutbounds(data string, parseLink LinkParser) ([]map[string
 		}
 	}
 	if len(result) == 0 {
-		return nil, common.NewError("no result")
+		return nil, errors.New("no result")
 	}
 	return result, nil
 }
 
-func ParseSingBoxOutbounds(data string) ([]map[string]interface{}, error) {
+func (s SourceParser) ParseSingBoxOutbounds(data string) ([]map[string]interface{}, error) {
 	data = strings.TrimSpace(data)
 	if data == "" {
-		return nil, common.NewError("no result")
+		return nil, errors.New("no result")
 	}
 	if !strings.HasPrefix(data, "{") || !strings.HasSuffix(data, "}") {
-		return nil, common.NewError("not a sing-box json subscription")
+		return nil, errors.New("not a sing-box json subscription")
 	}
-	return parseSingBoxConfigOutbounds(data)
+	return s.parseSingBoxConfigOutbounds(data)
 }
 
 // Parser is import syntax, not a second runtime/credential owner. Resolve it

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	uricodec "github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
+	uricodec "github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 )
 
 func TestGetOutboundParsesCommonExternalLinks(t *testing.T) {

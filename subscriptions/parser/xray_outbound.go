@@ -2,10 +2,10 @@ package parser
 
 import (
 	"fmt"
+	"github.com/AviaryDevs/solovey-host/subscriptions/protocoldefaults"
 	"strings"
 
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	entityprotocol "github.com/AviaryDevs/solovey-ui/internal/entities/protocol"
 )
 
 func xrayProtocolOutbounds(protocol string, outbound map[string]interface{}, index int) []map[string]interface{} {
@@ -205,7 +205,7 @@ func xrayTransport(stream map[string]interface{}, network string) map[string]int
 		if len(settings) == 0 {
 			settings, _ = stream["splithttpSettings"].(map[string]interface{})
 		}
-		transport := map[string]interface{}{"type": "xhttp", "x_padding_bytes": entityprotocol.XHTTPDefaultPadding}
+		transport := map[string]interface{}{"type": "xhttp", "x_padding_bytes": protocoldefaults.XHTTPDefaultPadding}
 		for _, field := range []string{"path", "host", "mode", "headers"} {
 			copyAny(settings, transport, field, field)
 		}

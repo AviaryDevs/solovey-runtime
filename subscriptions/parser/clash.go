@@ -6,7 +6,7 @@ import (
 
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
 
-	"github.com/AviaryDevs/solovey-ui/util/common"
+	"errors"
 	"gopkg.in/yaml.v3"
 )
 
@@ -20,20 +20,20 @@ func ParseClashOutboundsWithOptions(data string, options ParseOptions) ([]map[st
 	}
 	rawProxies, ok := config["proxies"].([]interface{})
 	if !ok {
-		return nil, common.NewError("invalid clash subscription: missing proxies")
+		return nil, errors.New("invalid clash subscription: missing proxies")
 	}
 	knownTags := clashKnownTags(config, rawProxies)
 	outbounds := make([]map[string]interface{}, 0, len(rawProxies))
 	for index, raw := range rawProxies {
 		proxy, ok := raw.(map[string]interface{})
 		if !ok {
-			return nil, common.NewError("MANUAL_MAPPING_REQUIRED: invalid source endpoint shape")
+			return nil, errors.New("MANUAL_MAPPING_REQUIRED: invalid source endpoint shape")
 		}
 		outbound := clashProxyOutbound(proxy, index)
 		if outbound == nil {
 			continue
 		}
-		if err := adaptClashWave4(outbound, proxy); err != nil {
+		if err := adaptClashClientOptions(outbound, proxy); err != nil {
 			return nil, err
 		}
 		canonical.CaptureSource(outbound, canonical.FormatClash, proxy, classifyClashEndpoint(proxy)...)
@@ -41,7 +41,7 @@ func ParseClashOutboundsWithOptions(data string, options ParseOptions) ([]map[st
 	}
 	outbounds = append(outbounds, clashProxyGroupOutbounds(config, knownTags, options)...)
 	if len(outbounds) == 0 {
-		return nil, common.NewError("no result")
+		return nil, errors.New("no result")
 	}
 	return outbounds, nil
 }

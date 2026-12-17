@@ -1,4 +1,4 @@
-package entitytls
+package compatibility
 
 import (
 	"encoding/pem"

@@ -1,9 +1,9 @@
 package uri
 
 import (
+	"errors"
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	"github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
-	"github.com/AviaryDevs/solovey-ui/util/common"
+	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 	"net/url"
 	"strconv"
 	"strings"
@@ -20,14 +20,14 @@ func Parse(uri string, i int) (*map[string]interface{}, string, error) {
 
 func parseLink(uri string, i int) (*map[string]interface{}, string, error) {
 	if !utf8.ValidString(uri) {
-		return nil, "", common.NewError("Invalid link encoding")
+		return nil, "", errors.New("Invalid link encoding")
 	}
 	if scheme, _, found := strings.Cut(uri, "://"); found && strings.EqualFold(scheme, "sudoku") {
 		return parseSudoku(uri, i)
 	}
 	if scheme, payload, found := strings.Cut(uri, "://"); found && strings.EqualFold(scheme, "vmess") {
 		if strings.ContainsAny(payload, "?#") {
-			return nil, "", common.NewError("Invalid vmess payload")
+			return nil, "", errors.New("Invalid vmess payload")
 		}
 		return vmess(payload, i)
 	}
@@ -35,16 +35,16 @@ func parseLink(uri string, i int) (*map[string]interface{}, string, error) {
 	if err == nil {
 		query, queryErr := url.ParseQuery(u.RawQuery)
 		if queryErr != nil {
-			return nil, "", common.NewError("Invalid link query")
+			return nil, "", errors.New("Invalid link query")
 		}
 		for key, values := range query {
 			repeatedMieruBinding := strings.EqualFold(u.Scheme, "mierus") && (key == "port" || key == "protocol")
 			if !utf8.ValidString(key) || (len(values) > 1 && !repeatedMieruBinding) {
-				return nil, "", common.NewError("Invalid or ambiguous link query")
+				return nil, "", errors.New("Invalid or ambiguous link query")
 			}
 			for _, value := range values {
 				if !utf8.ValidString(value) {
-					return nil, "", common.NewError("Invalid link query encoding")
+					return nil, "", errors.New("Invalid link query encoding")
 				}
 			}
 		}
@@ -74,40 +74,40 @@ func parseLink(uri string, i int) (*map[string]interface{}, string, error) {
 			return parseStandardProxy(u, i)
 		}
 	}
-	return nil, "", common.NewError("Unsupported link format")
+	return nil, "", errors.New("Unsupported link format")
 }
 
 func parseEndpoint(u *url.URL, defaultPort int) (string, int, error) {
 	if u == nil {
-		return "", 0, common.NewError("missing link endpoint")
+		return "", 0, errors.New("missing link endpoint")
 	}
 	host, err := codec.NormalizeHost(u.Hostname())
 	if err != nil {
-		return "", 0, common.NewError("missing link host")
+		return "", 0, errors.New("missing link host")
 	}
 	if strings.Contains(host, ":") && !strings.HasPrefix(u.Host, "[") {
-		return "", 0, common.NewError("IPv6 link authority requires brackets")
+		return "", 0, errors.New("IPv6 link authority requires brackets")
 	}
 	port := defaultPort
 	if strings.HasSuffix(u.Host, ":") {
-		return "", 0, common.NewError("invalid empty link port")
+		return "", 0, errors.New("invalid empty link port")
 	}
 	if rawPort := u.Port(); rawPort != "" {
 		parsed, err := strconv.Atoi(rawPort)
 		if err != nil || parsed < 1 || parsed > 65535 {
-			return "", 0, common.NewError("invalid link port")
+			return "", 0, errors.New("invalid link port")
 		}
 		port = parsed
 	}
 	if port < 1 || port > 65535 {
-		return "", 0, common.NewError("invalid link port")
+		return "", 0, errors.New("invalid link port")
 	}
 	return host, port, nil
 }
 
 func requiredUsername(u *url.URL, label string) (string, error) {
 	if u == nil || u.User == nil || strings.TrimSpace(u.User.Username()) == "" || !utf8.ValidString(u.User.Username()) {
-		return "", common.NewError("missing " + label)
+		return "", errors.New("missing " + label)
 	}
 	return u.User.Username(), nil
 }
@@ -118,7 +118,7 @@ func requiredSingleCredential(u *url.URL, label string) (string, error) {
 		return "", err
 	}
 	if _, extra := u.User.Password(); extra {
-		return "", common.NewError("invalid " + label + " userinfo shape")
+		return "", errors.New("invalid " + label + " userinfo shape")
 	}
 	return value, nil
 }
@@ -129,19 +129,19 @@ func parsePortValue(value any) (int, error) {
 	case string:
 		parsed, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 32)
 		if err != nil {
-			return 0, common.NewError("invalid link port")
+			return 0, errors.New("invalid link port")
 		}
 		port = parsed
 	case float64:
 		port = int64(typed)
 		if float64(port) != typed {
-			return 0, common.NewError("invalid link port")
+			return 0, errors.New("invalid link port")
 		}
 	default:
-		return 0, common.NewError("invalid link port")
+		return 0, errors.New("invalid link port")
 	}
 	if port < 1 || port > 65535 {
-		return 0, common.NewError("invalid link port")
+		return 0, errors.New("invalid link port")
 	}
 	return int(port), nil
 }

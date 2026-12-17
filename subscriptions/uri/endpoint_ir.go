@@ -3,7 +3,7 @@ package uri
 import (
 	"encoding/json"
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	"github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
+	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 	"net/url"
 	"strings"
 )
@@ -119,7 +119,7 @@ func RenderEndpoint(endpoint canonical.EndpointIR) ([]string, error) {
 		return nil, canonical.ErrUnsupportedProjection
 	}
 	for _, link := range links {
-		if err := validateGeneratedLink(link); err != nil {
+		if err := ValidateGeneratedLink(link); err != nil {
 			return nil, err
 		}
 	}

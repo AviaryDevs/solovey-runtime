@@ -2,27 +2,14 @@ package uri
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"maps"
 	"net/url"
-	"strconv"
-	"strings"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	clientfacts "github.com/AviaryDevs/solovey-ui/internal/entities/inbounds/clientfacts"
-	entityprotocol "github.com/AviaryDevs/solovey-ui/internal/entities/protocol"
-	"github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
-	"github.com/AviaryDevs/solovey-ui/util/common"
+	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
+	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 )
-
-// SupportedInboundTypes is the portable URI schema, independent of this
-// server's build. Delivery selection uses EligibleInboundTypes instead.
-var SupportedInboundTypes = clientfacts.URITypes(false)
-
-func EligibleInboundTypes() []string { return clientfacts.URITypes(true) }
 
 type LinkParam struct {
 	Key   string
@@ -45,83 +32,21 @@ func asBool(v interface{}) bool {
 	b, _ := v.(bool)
 	return b
 }
-func Generate(clientConfig json.RawMessage, i *model.Inbound, hostname string) ([]string, error) {
-	if i == nil {
-		return nil, errors.New("subscription inbound is required")
+
+// RenderClientLinks converts a native inbound with selected credentials and
+// delivery addresses. The caller owns address admission, credential lookup,
+// authorization and public labels. The input maps are not modified.
+func RenderClientLinks(kind string, userConfig map[string]map[string]any, inbound map[string]any, Addrs []map[string]any, sudokuKey string) ([]string, error) {
+	if transport, ok := inbound["transport"].(map[string]any); ok && (transport["type"] == "ws" || transport["type"] == "httpupgrade") {
+		inbound = maps.Clone(inbound)
+		inbound["transport"] = compatibility.ClientTransportFromInbound(transport)
 	}
-	inbound, err := i.MarshalFull()
-	if err != nil {
-		return nil, fmt.Errorf("encode subscription inbound: %w", err)
-	}
-	var tls map[string]interface{}
-	if i.TlsId > 0 {
-		tls, err = prepareTls(i.Tls)
-		if err != nil {
-			return nil, err
-		}
-	}
-	var userConfig map[string]map[string]interface{}
-	if err := json.Unmarshal(clientConfig, &userConfig); err != nil {
-		return nil, fmt.Errorf("decode subscription client config: %w", err)
-	}
-	publicRemark, err := canonical.ClientPublicRemark(clientConfig)
-	if err != nil {
+	if err := validateProjection(kind, inbound, Addrs); err != nil {
 		return nil, err
 	}
-	Addrs, err := decodeAddresses(i.Addrs)
-	if err != nil {
-		return nil, err
-	}
-	if len(Addrs) == 0 {
-		Addrs = append(Addrs, map[string]interface{}{
-			"server":      hostname,
-			"server_port": (*inbound)["listen_port"],
-			"remark":      i.Tag,
-		})
-		if i.TlsId > 0 {
-			Addrs[0]["tls"] = tls
-		}
-	} else {
-		for index, addr := range Addrs {
-			addrRemark, _ := addr["remark"].(string)
-			Addrs[index]["remark"] = i.Tag + addrRemark
-			if i.TlsId > 0 {
-				newTls := map[string]interface{}{}
-				for k, v := range tls {
-					newTls[k] = v
-				}
-				// Override tls
-				if addrTls, ok := addr["tls"].(map[string]interface{}); ok {
-					for k, v := range addrTls {
-						newTls[k] = v
-					}
-				}
-				Addrs[index]["tls"] = newTls
-			}
-		}
-	}
-	if err := validateLinkAddresses(Addrs); err != nil {
-		return nil, err
-	}
-	if publicRemark != "" {
-		original, _ := decodeAddresses(i.Addrs)
-		for index, address := range Addrs {
-			suffix := ""
-			if index < len(original) {
-				suffix, _ = original[index]["remark"].(string)
-			}
-			address["remark"] = publicRemark + suffix
-			address["share_name"] = publicRemark + suffix // opt-in for previously unlabelled HTTP/SOCKS URIs
-		}
-	}
-	if transport, ok := (*inbound)["transport"].(map[string]any); ok && (transport["type"] == "ws" || transport["type"] == "httpupgrade") {
-		(*inbound)["transport"] = entityprotocol.ClientTransportFromInbound(transport)
-	}
-	if err := validateProjection(i.Type, *inbound, Addrs); err != nil {
-		return nil, err
-	}
+	var err error
 	var links []string
-	switch i.Type {
+	switch kind {
 	case "socks":
 		links = socksLink(userConfig["socks"], Addrs)
 	case "http":
@@ -132,33 +57,31 @@ func Generate(clientConfig json.RawMessage, i *model.Inbound, hostname string) (
 			httpLink(userConfig["http"], Addrs)...,
 		)
 	case "shadowsocks":
-		links = shadowsocksLink(userConfig, *inbound, Addrs)
+		links = shadowsocksLink(userConfig, inbound, Addrs)
 	case "naive":
-		links = naiveLink(userConfig["naive"], *inbound, Addrs)
+		links = naiveLink(userConfig["naive"], inbound, Addrs)
 	case "hysteria":
-		links = hysteriaLink(userConfig["hysteria"], *inbound, Addrs)
+		links = hysteriaLink(userConfig["hysteria"], inbound, Addrs)
 	case "hysteria2":
-		links = hysteria2Link(userConfig["hysteria2"], *inbound, Addrs)
+		links = hysteria2Link(userConfig["hysteria2"], inbound, Addrs)
 	case "tuic":
-		links = tuicLink(userConfig["tuic"], *inbound, Addrs)
+		links = tuicLink(userConfig["tuic"], inbound, Addrs)
 	case "vless":
-		links, err = generateEndpointLinks("vless", userConfig["vless"], *inbound, Addrs)
+		links, err = generateEndpointLinks("vless", userConfig["vless"], inbound, Addrs)
 	case "anytls":
-		links, err = generateEndpointLinks("anytls", userConfig["anytls"], *inbound, Addrs)
+		links, err = generateEndpointLinks("anytls", userConfig["anytls"], inbound, Addrs)
 	case "trojan":
-		links, err = generateEndpointLinks("trojan", userConfig["trojan"], *inbound, Addrs)
+		links, err = generateEndpointLinks("trojan", userConfig["trojan"], inbound, Addrs)
 	case "vmess":
-		links, err = generateEndpointLinks("vmess", userConfig["vmess"], *inbound, Addrs)
+		links, err = generateEndpointLinks("vmess", userConfig["vmess"], inbound, Addrs)
 	case "mieru":
 		credential := userConfig["mieru"]
-		links, err = generateEndpointLinks("mieru", map[string]any{"username": credential["name"], "password": credential["password"]}, *inbound, Addrs)
+		links, err = generateEndpointLinks("mieru", map[string]any{"username": credential["name"], "password": credential["password"]}, inbound, Addrs)
 	case "sudoku":
-		keys, _ := userConfig["sudoku"]["keys"].(map[string]any)
-		key, _ := keys[strconv.FormatUint(uint64(i.Id), 10)].(string)
-		if key == "" {
+		if sudokuKey == "" {
 			return nil, errors.New("CLIENT_CREDENTIAL_DELIVERY_UNAVAILABLE")
 		}
-		links, err = generateEndpointLinks("sudoku", map[string]any{"key": key}, *inbound, Addrs)
+		links, err = generateEndpointLinks("sudoku", map[string]any{"key": sudokuKey}, inbound, Addrs)
 	case "mtproxy":
 		secret := mapString(userConfig["mtproxy"], "secret")
 		if secret == "" {
@@ -169,27 +92,16 @@ func Generate(clientConfig json.RawMessage, i *model.Inbound, hostname string) (
 			links = append(links, "tg://proxy?"+q.Encode())
 		}
 	default:
-		return nil, fmt.Errorf("unsupported subscription inbound type %q", i.Type)
+		return nil, fmt.Errorf("unsupported subscription inbound type %q", kind)
 	}
 	if err != nil {
 		return nil, err
-	}
-	if len(links) == 0 {
-		return nil, fmt.Errorf("subscription inbound %q produced no links", i.Tag)
-	}
-	links, err = UniqueLinkNames(links)
-	if err != nil {
-		return nil, err
-	}
-	for index, link := range links {
-		if err := validateGeneratedLink(link); err != nil {
-			return nil, fmt.Errorf("validate generated subscription link %d for inbound %q: %w", index+1, i.Tag, err)
-		}
 	}
 	return links, nil
 }
 
-func validateGeneratedLink(link string) error {
+// ValidateGeneratedLink verifies the emitted URI using its format's parser.
+func ValidateGeneratedLink(link string) error {
 	parsed, err := url.Parse(link)
 	if err != nil {
 		return errors.New("malformed generated subscription link")
@@ -213,81 +125,6 @@ func validateGeneratedLink(link string) error {
 	}
 }
 
-func validateLinkAddresses(addresses []map[string]interface{}) error {
-	for index, address := range addresses {
-		host, ok := address["server"].(string)
-		if !ok || host == "" {
-			return fmt.Errorf("subscription address %d has no server", index+1)
-		}
-		host, err := codec.NormalizeHost(host)
-		if err != nil {
-			return fmt.Errorf("subscription address %d has an invalid server", index+1)
-		}
-		port, ok := address["server_port"].(float64)
-		if !ok || math.Trunc(port) != port || port < 1 || port > 65535 {
-			return fmt.Errorf("subscription address %d has an invalid port", index+1)
-		}
-		address["server"] = host
-	}
-	return nil
-}
-
-// ValidateAddresses verifies explicitly persisted subscription address rows.
-// An empty/null list is valid and means the caller will use its configured
-// hostname and listen port fallback.
-func ValidateAddresses(raw json.RawMessage) error {
-	addresses, err := decodeAddresses(raw)
-	if err != nil {
-		return err
-	}
-	return validateLinkAddresses(addresses)
-}
-
-func decodeAddresses(raw json.RawMessage) ([]map[string]interface{}, error) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
-		return nil, nil
-	}
-	var addresses []map[string]interface{}
-	if err := json.Unmarshal(raw, &addresses); err != nil {
-		return nil, fmt.Errorf("decode subscription inbound addresses: %w", err)
-	}
-	return addresses, nil
-}
-
-func prepareTls(t *model.Tls) (map[string]interface{}, error) {
-	if t == nil {
-		return nil, errors.New("subscription TLS configuration is unavailable")
-	}
-	var iTls, oTls map[string]interface{}
-	if err := json.Unmarshal(t.Client, &oTls); err != nil {
-		return nil, fmt.Errorf("decode subscription TLS client: %w", err)
-	}
-	if err := json.Unmarshal(t.Server, &iTls); err != nil {
-		return nil, fmt.Errorf("decode subscription TLS server: %w", err)
-	}
-	if iTls == nil || oTls == nil {
-		return nil, errors.New("subscription TLS configuration must contain objects")
-	}
-	for k, v := range iTls {
-		switch k {
-		case "enabled", "server_name", "alpn":
-			oTls[k] = v
-		case "reality":
-			reality, okReality := v.(map[string]interface{})
-			clientReality, okClient := oTls["reality"].(map[string]interface{})
-			if !okReality || !okClient {
-				continue
-			}
-			clientReality["enabled"] = reality["enabled"]
-			if shortIDs, hasSIds := reality["short_id"].([]interface{}); hasSIds && len(shortIDs) > 0 {
-				clientReality["short_id"] = shortIDs[common.RandomInt(len(shortIDs))]
-			}
-			oTls["reality"] = clientReality
-		}
-	}
-	return oTls, nil
-}
 func toBase64(d []byte) string {
 	return base64.StdEncoding.EncodeToString(d)
 }

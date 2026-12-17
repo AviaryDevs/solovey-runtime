@@ -7,12 +7,11 @@ import (
 	"time"
 
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	entityprotocol "github.com/AviaryDevs/solovey-ui/internal/entities/protocol"
-	entitytls "github.com/AviaryDevs/solovey-ui/internal/entities/tls"
-	"github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
+	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
+	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 )
 
-func adaptClashWave4(outbound, proxy map[string]any) error {
+func adaptClashClientOptions(outbound, proxy map[string]any) error {
 	if outbound["type"] == "shadowsocks" && stringValue(proxy["plugin"]) != "" {
 		return errors.New("clash SIP002 plugin metadata requires a URI or JSON profile to preserve its ordered options")
 	}
@@ -34,10 +33,10 @@ func adaptClashWave4(outbound, proxy map[string]any) error {
 		}
 	}
 	if transport, ok := outbound["transport"].(map[string]any); ok && transport["type"] == "http" {
-		outbound["transport"] = entityprotocol.ClientTransportFromInbound(transport)
+		outbound["transport"] = compatibility.ClientTransportFromInbound(transport)
 	}
 	if ech, ok := proxy["ech-opts"].(map[string]any); ok && boolValue(ech["enable"]) {
-		config, err := entitytls.PublicECHConfig(ech["config"])
+		config, err := compatibility.PublicECHConfig(ech["config"])
 		if err != nil {
 			return err
 		}

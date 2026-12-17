@@ -5,16 +5,25 @@ import (
 	"errors"
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
 	"github.com/AviaryDevs/solovey-host/subscriptions/parseport"
-	suburi "github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri"
+	suburi "github.com/AviaryDevs/solovey-runtime/subscriptions/uri"
 )
 
 // SourceParser adapts the existing shared parsers to bounded Component input.
 // Parsing creates no publisher, source worker, registration or runtime writer.
-type SourceParser struct{}
+type SourceParser struct {
+	// Warning is an optional diagnostic sink for the caller's legacy format path.
+	Warning func(...any)
+}
+
+func (s SourceParser) warn(args ...any) {
+	if s.Warning != nil {
+		s.Warning(args...)
+	}
+}
 
 var _ parseport.Parser = SourceParser{}
 
-func (SourceParser) Parse(ctx context.Context, content []byte, options parseport.Options) (parseport.Result, error) {
+func (s SourceParser) Parse(ctx context.Context, content []byte, options parseport.Options) (parseport.Result, error) {
 	if ctx == nil {
 		return parseport.Result{}, errors.New("subscription parser context is required")
 	}
@@ -31,7 +40,7 @@ func (SourceParser) Parse(ctx context.Context, content []byte, options parseport
 	case canonical.FormatClash:
 		outbounds, err = ParseClashOutboundsWithOptions(input, parseOptions)
 	case canonical.FormatSingBox:
-		outbounds, err = ParseSingBoxOutbounds(input)
+		outbounds, err = s.ParseSingBoxOutbounds(input)
 	case canonical.FormatURI:
 		outbounds, err = ParseExternalLinkOutbounds(input, suburi.Parse)
 	default:

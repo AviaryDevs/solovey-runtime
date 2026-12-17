@@ -40,3 +40,9 @@ Core TCP proxy and Shadowsocks UDP challenge transactions and tests came from
 The filtered ancestry and the byte-identical relocation retain the original
 authors, dates and `Original-Commit` trailers. Admission and storage tests
 remain with the Panel consumer.
+
+Subscription parsers, wire codecs and their tests came from the
+[Product subscription sources](https://github.com/AviaryDevs/solovey-ui/tree/694f0c3149fb0169f12f671c8855f28b0cd36e59/internal/subscriptions).
+The history imports retain authors, dates and exact source commit references.
+The relocation commits preserve the source blobs before binding to public
+interfaces. Panel storage and publication authority remain with the consumer.

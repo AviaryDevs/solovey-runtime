@@ -12,7 +12,7 @@ func TestNativeGroupInlinePeersRequireExplicitMapping(t *testing.T) {
 		`{"outbounds":[{"type":"bond","tag":"native","outbounds":[{"outbound":{"type":"selector","outbounds":["a","b"]},"download_ratio":100,"upload_ratio":100}]}]}`,
 		`{"outbounds":[{"type":"failover","outbounds":["leaf",{"type":"selector","outbounds":["leaf"]}]}]}`,
 	} {
-		rows, err := ParseSingBoxOutbounds(body)
+		rows, err := (SourceParser{}).ParseSingBoxOutbounds(body)
 		if err == nil || rows != nil || strings.Contains(err.Error(), "private-peer-value") {
 			t.Fatal("inline native peer was silently flattened or exposed")
 		}
@@ -20,7 +20,7 @@ func TestNativeGroupInlinePeersRequireExplicitMapping(t *testing.T) {
 }
 
 func TestParseExternalOutboundsKeepsSingBoxGroupsAndFiltersUtilityOutbounds(t *testing.T) {
-	result, err := ParseExternalOutbounds(`{
+	result, err := (SourceParser{}).ParseExternalOutbounds(`{
 		"outbounds": [
 			{"type":"direct","tag":"direct"},
 			{"type":"selector","tag":"select","outbounds":["node-a","node-b"]},
@@ -42,7 +42,7 @@ func TestParseExternalOutboundsKeepsSingBoxGroupsAndFiltersUtilityOutbounds(t *t
 
 func TestParseExternalOutboundsUsesLinkParser(t *testing.T) {
 	var parsed []string
-	result, err := ParseExternalOutbounds("link-a\n\n link-b ", func(link string, index int) (*map[string]interface{}, string, error) {
+	result, err := (SourceParser{}).ParseExternalOutbounds("link-a\n\n link-b ", func(link string, index int) (*map[string]interface{}, string, error) {
 		if index != 0 {
 			t.Fatalf("compatibility index = %d, want 0", index)
 		}
@@ -62,14 +62,14 @@ func TestParseExternalOutboundsUsesLinkParser(t *testing.T) {
 }
 
 func TestParseExternalOutboundsRejectsMissingOutbounds(t *testing.T) {
-	_, err := ParseExternalOutbounds(`{"dns":{}}`, nil)
+	_, err := (SourceParser{}).ParseExternalOutbounds(`{"dns":{}}`, nil)
 	if err == nil || !strings.Contains(err.Error(), "missing outbounds") {
 		t.Fatalf("expected missing outbounds error, got %v", err)
 	}
 }
 
 func TestParseSingBoxOutboundsIgnoresXrayStyleOutbounds(t *testing.T) {
-	_, err := ParseSingBoxOutbounds(`{
+	_, err := (SourceParser{}).ParseSingBoxOutbounds(`{
 		"outbounds": [
 			{"protocol":"vless","tag":"node-a"}
 		]
@@ -82,7 +82,7 @@ func TestParseSingBoxOutboundsIgnoresXrayStyleOutbounds(t *testing.T) {
 func TestNativeParserImportUsesCanonicalLinkConversion(t *testing.T) {
 	const link = "vless://f0aa8764-88a4-4d8e-8ca8-24df4d750382@192.0.2.1:443?security=tls&type=ws&path=%2Fprivate-path#link-label"
 	body := `{"outbounds":[{"type":"parser","tag":"stable-reference","link":"` + link + `","detour":"upstream","tcp_fast_open":false,"connect_timeout":"5s"}]}`
-	rows, err := ParseSingBoxOutbounds(body)
+	rows, err := (SourceParser{}).ParseSingBoxOutbounds(body)
 	if err != nil || len(rows) != 1 {
 		t.Fatal("native parser wrapper was not converted", err)
 	}
@@ -103,7 +103,7 @@ func TestNativeParserImportUsesCanonicalLinkConversion(t *testing.T) {
 		`{"outbounds":[{"type":"parser","link":"` + link + `","connect_timeout":{"private-invalid-canary":true}}]}`,
 		`{"outbounds":[{"type":"parser","link":"` + link + `","tag":7}]}`,
 	} {
-		rows, err := ParseSingBoxOutbounds(body)
+		rows, err := (SourceParser{}).ParseSingBoxOutbounds(body)
 		if err == nil || rows != nil || strings.Contains(err.Error(), "private-invalid-canary") || strings.Contains(err.Error(), link) {
 			t.Fatal("invalid/unmapped native parser input was silently accepted or disclosed")
 		}

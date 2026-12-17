@@ -1,8 +1,9 @@
 package uri
 
 import (
-	entityprotocol "github.com/AviaryDevs/solovey-ui/internal/entities/protocol"
-	"github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
+	"github.com/AviaryDevs/solovey-host/subscriptions/protocoldefaults"
+	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
+	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 	"net/url"
 	"strings"
 )
@@ -53,7 +54,7 @@ func getTransport(tp_type string, q *url.Values) (map[string]interface{}, error)
 		transport["host"] = tp_host
 	case "xhttp", "splithttp":
 		transport["type"] = "xhttp"
-		transport["x_padding_bytes"] = entityprotocol.XHTTPDefaultPadding
+		transport["x_padding_bytes"] = protocoldefaults.XHTTPDefaultPadding
 		for _, key := range []string{"path", "host", "mode"} {
 			if q.Has(key) {
 				transport[key] = q.Get(key)
@@ -61,7 +62,7 @@ func getTransport(tp_type string, q *url.Values) (map[string]interface{}, error)
 		}
 	}
 	if transport["type"] == "http" {
-		transport, _ = entityprotocol.ClientTransportFromInbound(transport).(map[string]any)
+		transport, _ = compatibility.ClientTransportFromInbound(transport).(map[string]any)
 	}
 	return transport, nil
 }

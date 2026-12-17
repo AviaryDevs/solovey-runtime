@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	"github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
+	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 )
 
 // UnsupportedProjection is a delivery limitation, not permission to reject a
@@ -109,7 +109,7 @@ func portHoppingParam(inbound map[string]any) string {
 	outbound, err := decodeOutboundProjection(inbound)
 	if err != nil {
 		return ""
-	} // Generate validates before calling helpers.
+	} // RenderClientLinks validates before calling helpers.
 	ports, _ := canonical.HysteriaSharePorts(outbound["server_ports"])
 	return ports
 }

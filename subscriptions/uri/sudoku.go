@@ -7,10 +7,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"errors"
+	"github.com/AviaryDevs/solovey-host/jsonvalue"
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/jsonvalue"
-	"github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
-	"github.com/AviaryDevs/solovey-ui/util/common"
+	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 )
 
 // Compact field names follow the stable S-UI-X v1.1.1 Sudoku client adapter
@@ -32,11 +32,11 @@ type sudokuPayload struct {
 func decodeSudokuPayload(link string) ([]byte, error) {
 	scheme, encoded, ok := strings.Cut(link, "://")
 	if !ok || !strings.EqualFold(scheme, "sudoku") || len(encoded) > 1<<20 {
-		return nil, common.NewError("invalid Sudoku share link")
+		return nil, errors.New("invalid Sudoku share link")
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil || !utf8.Valid(raw) || jsonvalue.StrictObject(raw) != nil {
-		return nil, common.NewError("invalid Sudoku share link")
+		return nil, errors.New("invalid Sudoku share link")
 	}
 	return raw, nil
 }
@@ -48,11 +48,11 @@ func parseSudoku(link string, index int) (*map[string]any, string, error) {
 	}
 	var payload sudokuPayload
 	if json.Unmarshal(raw, &payload) != nil || payload.Key == "" || payload.Port < 1 || payload.Port > 65535 {
-		return nil, "", common.NewError("invalid Sudoku share fields")
+		return nil, "", errors.New("invalid Sudoku share fields")
 	}
 	host, err := codec.NormalizeHost(payload.Host)
 	if err != nil {
-		return nil, "", common.NewError("invalid Sudoku endpoint")
+		return nil, "", errors.New("invalid Sudoku endpoint")
 	}
 	table := payload.ASCII
 	switch table {

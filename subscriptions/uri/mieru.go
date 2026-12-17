@@ -7,15 +7,15 @@ import (
 	"strconv"
 	"strings"
 
+	"errors"
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	"github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
-	"github.com/AviaryDevs/solovey-ui/util/common"
+	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 )
 
 // The simple share format follows enfein/mieru v3.33.0 pkg/appctl/url.go.
 // Keep this portable adapter independent of either Provider's engine graph.
 func parseMieru(u *url.URL, index int) (*map[string]any, string, error) {
-	invalid := func() (*map[string]any, string, error) { return nil, "", common.NewError("invalid Mieru share link") }
+	invalid := func() (*map[string]any, string, error) { return nil, "", errors.New("invalid Mieru share link") }
 	if u == nil || u.User == nil || u.User.Username() == "" || u.Port() != "" || u.Path != "" {
 		return invalid()
 	}

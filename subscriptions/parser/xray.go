@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-
-	"github.com/AviaryDevs/solovey-ui/util/common"
 )
 
 type xrayTagAliases struct {
@@ -22,7 +20,7 @@ func ParseXrayOutbounds(data string) ([]map[string]interface{}, error) {
 func ParseXrayOutboundsWithOptions(data string, options ParseOptions) ([]map[string]interface{}, error) {
 	data = strings.TrimSpace(data)
 	if data == "" {
-		return nil, common.NewError("no result")
+		return nil, errors.New("no result")
 	}
 	configs, err := parseXrayConfigs(data)
 	if err != nil {
@@ -34,12 +32,12 @@ func ParseXrayOutboundsWithOptions(data string, options ParseOptions) ([]map[str
 	for configIndex, config := range configs {
 		raw, ok := config["outbounds"].([]any)
 		if !ok || len(raw) == 0 {
-			return nil, common.NewError("MANUAL_MAPPING_REQUIRED: invalid source endpoint list")
+			return nil, errors.New("MANUAL_MAPPING_REQUIRED: invalid source endpoint list")
 		}
 		for _, value := range raw {
 			endpoint, ok := value.(map[string]any)
 			if !ok || !xraySourceHasEndpoints(endpoint) {
-				return nil, common.NewError("MANUAL_MAPPING_REQUIRED: invalid source endpoint shape")
+				return nil, errors.New("MANUAL_MAPPING_REQUIRED: invalid source endpoint shape")
 			}
 		}
 		for _, outbound := range parseXrayConfigOutbounds(config, options, configIndex, multiConfig) {
@@ -52,7 +50,7 @@ func ParseXrayOutboundsWithOptions(data string, options ParseOptions) ([]map[str
 	}
 	outbounds := append(topLevel, dependencies...)
 	if len(outbounds) == 0 {
-		return nil, common.NewError("no result")
+		return nil, errors.New("no result")
 	}
 	return outbounds, nil
 }
@@ -65,7 +63,7 @@ func parseXrayConfigs(data string) ([]map[string]interface{}, error) {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			return nil, common.NewError("not an xray json subscription: ", err)
+			return nil, fmt.Errorf("not an xray json subscription:  %v", err)
 		}
 		switch typed := value.(type) {
 		case map[string]interface{}:
@@ -79,11 +77,11 @@ func parseXrayConfigs(data string) ([]map[string]interface{}, error) {
 				configs = append(configs, config)
 			}
 		default:
-			return nil, common.NewError("not an xray json subscription")
+			return nil, errors.New("not an xray json subscription")
 		}
 	}
 	if len(configs) == 0 {
-		return nil, common.NewError("not an xray json subscription")
+		return nil, errors.New("not an xray json subscription")
 	}
 	return configs, nil
 }

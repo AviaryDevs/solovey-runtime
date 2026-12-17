@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	uricodec "github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
-	"github.com/AviaryDevs/solovey-ui/util/common"
+	"errors"
+	uricodec "github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 )
 
 func vmess(data string, i int) (*map[string]interface{}, string, error) {
@@ -21,15 +21,15 @@ func vmess(data string, i int) (*map[string]interface{}, string, error) {
 	var dataJson map[string]interface{}
 	err = json.Unmarshal(dataByte, &dataJson)
 	if err != nil {
-		return nil, "", common.NewError("Invalid vmess payload")
+		return nil, "", errors.New("Invalid vmess payload")
 	}
 	server, ok := dataJson["add"].(string)
 	if !ok || strings.TrimSpace(server) == "" {
-		return nil, "", common.NewError("Invalid vmess server")
+		return nil, "", errors.New("Invalid vmess server")
 	}
 	server, err = uricodec.NormalizeHost(server)
 	if err != nil {
-		return nil, "", common.NewError("Invalid vmess server")
+		return nil, "", errors.New("Invalid vmess server")
 	}
 	port, err := parsePortValue(dataJson["port"])
 	if err != nil {
@@ -37,7 +37,7 @@ func vmess(data string, i int) (*map[string]interface{}, string, error) {
 	}
 	uuid, ok := dataJson["id"].(string)
 	if !ok || strings.TrimSpace(uuid) == "" {
-		return nil, "", common.NewError("Invalid vmess uuid")
+		return nil, "", errors.New("Invalid vmess uuid")
 	}
 	transport := map[string]interface{}{}
 	tp_net, _ := dataJson["net"].(string)
@@ -85,7 +85,7 @@ func vmess(data string, i int) (*map[string]interface{}, string, error) {
 		transport["path"] = tp_path
 		transport["host"] = tp_host
 	default:
-		return nil, "", common.NewError("Invalid vmess")
+		return nil, "", errors.New("Invalid vmess")
 	}
 	tls := map[string]interface{}{}
 	vmess_tls, _ := dataJson["tls"].(string)
@@ -139,7 +139,7 @@ func vmess(data string, i int) (*map[string]interface{}, string, error) {
 func vless(u *url.URL, i int) (*map[string]interface{}, string, error) {
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return nil, "", common.NewError("invalid vless query")
+		return nil, "", errors.New("invalid vless query")
 	}
 	security := query.Get("security")
 	port := 80
@@ -178,7 +178,7 @@ func vless(u *url.URL, i int) (*map[string]interface{}, string, error) {
 func trojan(u *url.URL, i int) (*map[string]interface{}, string, error) {
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return nil, "", common.NewError("invalid trojan query")
+		return nil, "", errors.New("invalid trojan query")
 	}
 	security := query.Get("security")
 	port := 80
@@ -216,7 +216,7 @@ func trojan(u *url.URL, i int) (*map[string]interface{}, string, error) {
 func hy(u *url.URL, i int) (*map[string]interface{}, string, error) {
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return nil, "", common.NewError("invalid hysteria query")
+		return nil, "", errors.New("invalid hysteria query")
 	}
 	host, port, err := parseEndpoint(u, 443)
 	if err != nil {
@@ -270,7 +270,7 @@ func hy(u *url.URL, i int) (*map[string]interface{}, string, error) {
 func hy2(u *url.URL, i int) (*map[string]interface{}, string, error) {
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return nil, "", common.NewError("invalid hysteria2 query")
+		return nil, "", errors.New("invalid hysteria2 query")
 	}
 	host, port, err := parseEndpoint(u, 443)
 	if err != nil {
@@ -284,7 +284,7 @@ func hy2(u *url.URL, i int) (*map[string]interface{}, string, error) {
 		password += ":" + extra
 	}
 	if !utf8.ValidString(password) {
-		return nil, "", common.NewError("invalid hysteria2 credentials")
+		return nil, "", errors.New("invalid hysteria2 credentials")
 	}
 	security := query.Get("security")
 	if len(security) == 0 {

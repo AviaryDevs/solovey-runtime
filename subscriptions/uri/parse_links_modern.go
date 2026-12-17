@@ -6,15 +6,15 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"errors"
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	uricodec "github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
-	"github.com/AviaryDevs/solovey-ui/util/common"
+	uricodec "github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 )
 
 func anytls(u *url.URL, i int) (*map[string]interface{}, string, error) {
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return nil, "", common.NewError("invalid anytls query")
+		return nil, "", errors.New("invalid anytls query")
 	}
 	host, port, err := parseEndpoint(u, 443)
 	if err != nil {
@@ -45,7 +45,7 @@ func anytls(u *url.URL, i int) (*map[string]interface{}, string, error) {
 func tuic(u *url.URL, i int) (*map[string]interface{}, string, error) {
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return nil, "", common.NewError("invalid tuic query")
+		return nil, "", errors.New("invalid tuic query")
 	}
 	host, port, err := parseEndpoint(u, 443)
 	if err != nil {
@@ -65,7 +65,7 @@ func tuic(u *url.URL, i int) (*map[string]interface{}, string, error) {
 	}
 	password, hasPassword := u.User.Password()
 	if !hasPassword || password == "" || !utf8.ValidString(password) {
-		return nil, "", common.NewError("missing tuic password")
+		return nil, "", errors.New("missing tuic password")
 	}
 	tuic := map[string]interface{}{
 		"type":               "tuic",
@@ -83,7 +83,7 @@ func tuic(u *url.URL, i int) (*map[string]interface{}, string, error) {
 func ss(u *url.URL, i int) (*map[string]interface{}, string, error) {
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return nil, "", common.NewError("invalid shadowsocks query")
+		return nil, "", errors.New("invalid shadowsocks query")
 	}
 	host, port, err := parseEndpoint(u, 443)
 	if err != nil {
@@ -99,11 +99,11 @@ func ss(u *url.URL, i int) (*map[string]interface{}, string, error) {
 		var found bool
 		method, password, found = strings.Cut(string(decrypted), ":")
 		if decodeErr != nil || !found {
-			return nil, "", common.NewError("Unsupported shadowsocks")
+			return nil, "", errors.New("Unsupported shadowsocks")
 		}
 	}
 	if strings.TrimSpace(method) == "" || password == "" || !utf8.ValidString(method) || !utf8.ValidString(password) {
-		return nil, "", common.NewError("Invalid shadowsocks credentials")
+		return nil, "", errors.New("Invalid shadowsocks credentials")
 	}
 	tag := u.Fragment
 	if i > 0 {
@@ -136,7 +136,7 @@ func ss(u *url.URL, i int) (*map[string]interface{}, string, error) {
 	plugin := query.Get("plugin")
 	if len(plugin) > 0 {
 		if len(query["plugin"]) != 1 {
-			return nil, "", common.NewError("Invalid duplicate shadowsocks plugin")
+			return nil, "", errors.New("Invalid duplicate shadowsocks plugin")
 		}
 		name, options, pluginErr := canonical.ParseShadowsocksPlugin(plugin)
 		if pluginErr != nil {
@@ -156,12 +156,12 @@ func parseNaiveLink(u *url.URL, i int) (*map[string]interface{}, string, error) 
 	switch u.Scheme {
 	case "http2":
 		if u.User != nil {
-			return nil, "", common.NewError("Invalid naive link userinfo")
+			return nil, "", errors.New("Invalid naive link userinfo")
 		}
 		decodedBytes, decodeErr := uricodec.Decode(u.Host + u.Path)
 		decoded := string(decodedBytes)
 		if decodeErr != nil {
-			return nil, "", common.NewError("Invalid naive link (http2)")
+			return nil, "", errors.New("Invalid naive link (http2)")
 		}
 		if idx := strings.LastIndex(decoded, "@"); idx > 0 {
 			userInfo := decoded[:idx]
@@ -170,21 +170,21 @@ func parseNaiveLink(u *url.URL, i int) (*map[string]interface{}, string, error) 
 				username = userInfo[:idx2]
 				password = userInfo[idx2+1:]
 				if password == "" {
-					return nil, "", common.NewError("Invalid naive link credentials")
+					return nil, "", errors.New("Invalid naive link credentials")
 				}
 			} else {
-				return nil, "", common.NewError("Invalid naive link credentials")
+				return nil, "", errors.New("Invalid naive link credentials")
 			}
 			endpoint, parseErr := url.Parse("naive+https://" + hostPort)
 			if parseErr != nil {
-				return nil, "", common.NewError("Invalid naive link endpoint")
+				return nil, "", errors.New("Invalid naive link endpoint")
 			}
 			host, port, parseErr = parseEndpoint(endpoint, 443)
 			if parseErr != nil {
 				return nil, "", parseErr
 			}
 		} else {
-			return nil, "", common.NewError("Invalid naive link (http2)")
+			return nil, "", errors.New("Invalid naive link (http2)")
 		}
 	case "naive+https", "naive+quic":
 		var endpointErr error
@@ -197,10 +197,10 @@ func parseNaiveLink(u *url.URL, i int) (*map[string]interface{}, string, error) 
 			password, _ = u.User.Password()
 		}
 	default:
-		return nil, "", common.NewError("Unsupported naive scheme")
+		return nil, "", errors.New("Unsupported naive scheme")
 	}
 	if strings.TrimSpace(username) == "" || strings.Contains(username, ":") || password == "" || !utf8.ValidString(username) || !utf8.ValidString(password) {
-		return nil, "", common.NewError("Invalid naive link credentials")
+		return nil, "", errors.New("Invalid naive link credentials")
 	}
 	tag := u.Fragment
 	if i > 0 {
@@ -220,7 +220,7 @@ func parseNaiveLink(u *url.URL, i int) (*map[string]interface{}, string, error) 
 	}
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return nil, "", common.NewError("invalid naive query")
+		return nil, "", errors.New("invalid naive query")
 	}
 	if peer := query.Get("peer"); peer != "" {
 		if tls, ok := naive["tls"].(map[string]interface{}); ok {
@@ -228,7 +228,7 @@ func parseNaiveLink(u *url.URL, i int) (*map[string]interface{}, string, error) 
 		}
 	}
 	if query.Get("pinSHA256") != "" || query.Get("certificate") != "" {
-		return nil, "", common.NewError("Naive link certificate trust cannot be imported into this runtime without an explicit trusted certificate profile")
+		return nil, "", errors.New("Naive link certificate trust cannot be imported into this runtime without an explicit trusted certificate profile")
 	}
 	if insecure := query.Get("insecure"); insecure == "1" || insecure == "true" {
 		if tls, ok := naive["tls"].(map[string]interface{}); ok {
@@ -263,10 +263,10 @@ func parseStandardProxy(u *url.URL, i int) (*map[string]interface{}, string, err
 	}
 	password, present := u.User.Password()
 	if !present || !utf8.ValidString(password) {
-		return nil, "", common.NewError("invalid proxy password")
+		return nil, "", errors.New("invalid proxy password")
 	}
 	if u.Path != "" && u.Path != "/" || u.RawQuery != "" {
-		return nil, "", common.NewError("unsupported proxy link fields")
+		return nil, "", errors.New("unsupported proxy link fields")
 	}
 	tag := u.Fragment
 	if i > 0 {
@@ -277,7 +277,7 @@ func parseStandardProxy(u *url.URL, i int) (*map[string]interface{}, string, err
 		typ = "socks"
 	}
 	if typ == "http" && strings.Contains(username, ":") {
-		return nil, "", common.NewError("invalid HTTP proxy username")
+		return nil, "", errors.New("invalid HTTP proxy username")
 	}
 	proxy := map[string]interface{}{"type": typ, "tag": tag, "server": host, "server_port": port, "username": username, "password": password}
 	if typ == "socks" {

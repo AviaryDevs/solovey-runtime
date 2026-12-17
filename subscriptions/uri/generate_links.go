@@ -4,8 +4,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/inbounds/clientfacts"
-	"github.com/AviaryDevs/solovey-ui/internal/subscriptions/uri/codec"
+	"github.com/AviaryDevs/solovey-host/subscriptions/clientfacts"
+	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
 	"net/url"
 	"strings"
 )
