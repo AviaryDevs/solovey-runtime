@@ -24,6 +24,16 @@ through an already admitted Core listener and an ephemeral loopback sink.
 The caller still owns listener and lease admission, credential hydration,
 pre/post execution revision checks and evidence publication.
 
+`subscriptions/parser` implements the Host parsing port for URI lists and
+sing-box, Xray and Clash documents. `subscriptions/uri` owns the wire codec
+and client-link rendering. Neither fetches network content, selects stored
+credentials, or registers a publisher or component.
+
+`core/inboundmutation` edits native Reality and Trojan fallback targets and
+returns exact before-images. Transaction ordering, authority and checkpoint
+storage remain with the consumer. `network/planner.ProtectionPort` binds
+the same planner and private acceptance receipts to a typed component port.
+
 Run independent owner checks with `GOWORK=off`, `go mod verify`, and the race
 test matrix in [Runtime source CI](.github/workflows/source.yml). The matrix
 uses the actual Official and Extended feature tags, including QUIC. Extended
