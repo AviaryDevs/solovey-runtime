@@ -2,9 +2,8 @@ package runtime
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 
+	"github.com/AviaryDevs/solovey-runtime/core/inboundshape"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
@@ -75,11 +74,10 @@ func findRuntimeInbound(manager adapter.InboundManager, tag string) (adapter.Inb
 }
 
 func inboundRuntimeRecord(ctx context.Context, options option.Inbound, generation uint64) (InboundRuntimeRecord, bool) {
-	content, err := options.MarshalJSONContext(ctx)
+	digest, err := inboundshape.DigestParsed(ctx, options)
 	if err != nil {
 		return InboundRuntimeRecord{}, false
 	}
-	sum := sha256.Sum256(content)
 	// Admission requires a plaintext, anonymous proxy ingress with no inbound detour.
 	var panelStream bool
 	switch proxy := options.Options.(type) {
@@ -92,7 +90,7 @@ func inboundRuntimeRecord(ctx context.Context, options option.Inbound, generatio
 	}
 	return InboundRuntimeRecord{
 		Tag: options.Tag, Type: options.Type,
-		OptionsDigest: hex.EncodeToString(sum[:]), ManagerGeneration: generation, panelStream: panelStream,
+		OptionsDigest: digest, ManagerGeneration: generation, panelStream: panelStream,
 	}, true
 }
 
