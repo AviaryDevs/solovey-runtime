@@ -1,4 +1,4 @@
-package entitytls
+package tlschecks
 
 import (
 	"context"
@@ -98,7 +98,7 @@ func TestMTLSSideCredentialsPinnedHandshakeAndTimeout(t *testing.T) {
 			}
 			sRaw, _ := json.Marshal(server)
 			cRaw, _ := json.Marshal(client)
-			if len(TLSOptionsFindings("server", "server", sRaw)) != 0 || len(TLSOptionsFindings("client", "client", cRaw)) != 0 {
+			if len(TLSOptionsFindings("server", "server", sRaw, nil)) != 0 || len(TLSOptionsFindings("client", "client", cRaw, nil)) != 0 {
 				t.Fatal("owner schema rejected valid side shapes")
 			}
 			var sOptions option.InboundTLSOptions

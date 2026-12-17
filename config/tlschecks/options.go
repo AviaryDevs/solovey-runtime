@@ -1,42 +1,41 @@
-package entitytls
+// Package tlschecks validates and projects local Core TLS configuration without
+// opening credential files, reading a store, or granting provider authority.
+package tlschecks
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
 	"github.com/sagernet/sing-box/option"
 	sbjson "github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/json/badoption"
-	"slices"
 )
 
 var clientAuthenticationModes = []string{"no", "request", "require-any", "verify-if-given", "require-and-verify"}
 
-// TLSOptionsFindings is shared by stored/editor/save and complete runtime
-// validation. File loading belongs to the certificate/runtime owners.
-func TLSOptionsFindings(side, path string, source json.RawMessage) []diagnostics.Finding {
+// OptionAdmission checks the composing product's engine and privileged option
+// policy. The callback receives no certificate or key material.
+type OptionAdmission func(path string, engine, spoof, spoofMethod json.RawMessage) []diagnostics.Finding
+
+// TLSOptionsFindings validates the pinned option shape and credential choices.
+// A nil admission checks semantics only and does not authorize deployment.
+func TLSOptionsFindings(side, path string, source json.RawMessage, admission OptionAdmission) []diagnostics.Finding {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(source, &fields) != nil || fields == nil {
-		return []diagnostics.Finding{providerFinding(path, "TLS_OPTIONS_INVALID", diagnostics.Error, "TLS options must be an object.")}
+		return []diagnostics.Finding{NewFinding(path, "TLS_OPTIONS_INVALID", diagnostics.Error, "TLS options must be an object.")}
 	}
 	findings := []diagnostics.Finding{}
 	fail := func(field, code, message string) {
-		findings = append(findings, providerFinding(path+"."+field, code, diagnostics.Error, message))
+		findings = append(findings, NewFinding(path+"."+field, code, diagnostics.Error, message))
 	}
 	var enabled bool
 	_ = json.Unmarshal(fields["enabled"], &enabled)
-	if raw, present := fields["engine"]; present {
-		var engine string
-		if json.Unmarshal(raw, &engine) != nil || engine != "" && engine != "go" {
-			fail("engine", "TLS_ENGINE_UNAVAILABLE", "Only the product's Go TLS engine is authorized.")
-		}
-	}
-	for _, key := range []string{"spoof", "spoof_method"} {
-		if nonemptyTLSValue(fields[key]) {
-			fail(key, "TLS_SPOOF_UNAVAILABLE", "Privileged TLS spoof activation has no product/deployment authorization.")
-		}
+	if admission != nil {
+		findings = append(findings, admission(path, fields["engine"], fields["spoof"], fields["spoof_method"])...)
 	}
 	if raw, present := fields["handshake_timeout"]; present {
 		var duration badoption.Duration
@@ -75,16 +74,16 @@ func TLSOptionsFindings(side, path string, source json.RawMessage) []diagnostics
 		pairs = append(pairs, [2]string{"client_certificate", "client_certificate_path"}, [2]string{"client_key", "client_key_path"})
 	}
 	for _, pair := range pairs {
-		if nonemptyTLSValue(fields[pair[0]]) && nonemptyTLSValue(fields[pair[1]]) {
+		if HasOptionValue(fields[pair[0]]) && HasOptionValue(fields[pair[1]]) {
 			fail(pair[0], "TLS_CREDENTIAL_MODE_CONFLICT", "Text and path credentials are both populated. Choose a mode explicitly before saving.")
 		}
 	}
 	if enabled && side == "client" {
-		if nonemptyTLSValue(fields["certificate_public_key_sha256"]) && (nonemptyTLSValue(fields["certificate"]) || nonemptyTLSValue(fields["certificate_path"])) {
+		if HasOptionValue(fields["certificate_public_key_sha256"]) && (HasOptionValue(fields["certificate"]) || HasOptionValue(fields["certificate_path"])) {
 			fail("certificate_public_key_sha256", "TLS_PIN_CA_CONFLICT", "The pinned Go client accepts a public-key pin or a CA certificate source. Choose one before retrying.")
 		}
-		certificate := nonemptyTLSValue(fields["client_certificate"]) || nonemptyTLSValue(fields["client_certificate_path"])
-		key := nonemptyTLSValue(fields["client_key"]) || nonemptyTLSValue(fields["client_key_path"])
+		certificate := HasOptionValue(fields["client_certificate"]) || HasOptionValue(fields["client_certificate_path"])
+		key := HasOptionValue(fields["client_key"]) || HasOptionValue(fields["client_key_path"])
 		if certificate != key {
 			fail("client_certificate", "TLS_CLIENT_PAIR_INCOMPLETE", "A client certificate and its private key must be supplied together.")
 		}
@@ -108,15 +107,9 @@ func TLSOptionsFindings(side, path string, source json.RawMessage) []diagnostics
 	return findings
 }
 
-// CertificateConfigFindings validates direct core JSON at the same owner as
-// assembly, so registered OriginCA/Tailscale constructors do not authorize a
-// provider that lacks the TLS product contract.
-func CertificateConfigFindings(source []byte) []diagnostics.Finding {
-	projection, _ := ProjectCertificateProviders(source, nil)
-	return projection.Findings
-}
-
-func nonemptyTLSValue(raw json.RawMessage) bool {
+// HasOptionValue distinguishes empty optional text or lists from populated
+// options. Malformed values are considered populated, not silently ignored.
+func HasOptionValue(raw json.RawMessage) bool {
 	if len(raw) == 0 {
 		return false
 	}
@@ -136,7 +129,7 @@ func nonemptyTLSValue(raw json.RawMessage) bool {
 	}
 }
 
-func TLSConfigFindings(source []byte) []diagnostics.Finding {
+func TLSConfigFindings(source []byte, admission OptionAdmission) []diagnostics.Finding {
 	var root map[string]json.RawMessage
 	if json.Unmarshal(source, &root) != nil {
 		return nil
@@ -153,7 +146,7 @@ func TLSConfigFindings(source []byte) []diagnostics.Finding {
 				if section == "outbounds" || section == "http_clients" {
 					side = "client"
 				}
-				result = append(result, TLSOptionsFindings(side, fmt.Sprintf("%s[%d].tls", section, i), raw)...)
+				result = append(result, TLSOptionsFindings(side, fmt.Sprintf("%s[%d].tls", section, i), raw, admission)...)
 			}
 		}
 	}
