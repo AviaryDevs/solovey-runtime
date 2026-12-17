@@ -13,23 +13,21 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
-	corebox "github.com/AviaryDevs/solovey-runtime/core/box"
 	"io"
 	"math/big"
 	"net"
-
 	"testing"
 	"time"
 
+	entityprotocol "github.com/AviaryDevs/solovey-runtime/config/protocol"
+	corebox "github.com/AviaryDevs/solovey-runtime/core/box"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	entityprotocol "github.com/AviaryDevs/solovey-ui/internal/entities/protocol"
 	"github.com/sagernet/sing-box/option"
 	M "github.com/sagernet/sing/common/metadata"
 )
 
 // Target-core replay of the exact accepted old local peer proposition. No issuer or operator data.
 func TestHysteria2LegacyMigrationPeers(t *testing.T) {
-
 	for _, algorithm := range []string{"ECDSA", "RSA", "Ed25519"} {
 		t.Run(algorithm, func(t *testing.T) {
 			var private any
