@@ -1,117 +1,84 @@
-package service
+package entityapply
 
 import (
 	"errors"
 	"reflect"
 	"testing"
-	"unsafe"
-
-	coreruntime "github.com/AviaryDevs/solovey-runtime/core/runtime"
-	singboxapply "github.com/AviaryDevs/solovey-ui/internal/singbox/apply"
 )
 
-type recordingConfigCoreLifecycle struct {
-	calls      []string
-	startErr   error
-	restartErr error
+type recordingCore struct {
+	calls                 []string
+	running               bool
+	reloadErr, restartErr error
 }
 
-func (r *recordingConfigCoreLifecycle) startCoreLocked(force bool) error {
-	if force {
-		r.calls = append(r.calls, "start:force")
-	} else {
-		r.calls = append(r.calls, "start")
-	}
-	return r.startErr
+func (r *recordingCore) commit(plan Plan) error {
+	return ApplyCommitted(plan, CommittedCore{
+		IsRunning: func() bool { return r.running },
+		Start:     func() error { r.calls = append(r.calls, "start"); return nil },
+		Restart:   func() error { r.calls = append(r.calls, "restart"); return r.restartErr },
+		ApplyObjects: func(changes Changes) error {
+			if !reflect.DeepEqual(changes.Outbounds.ReloadIDs, []uint{11}) {
+				return errors.New("committed change lost its outbound id")
+			}
+			r.calls = append(r.calls, "reload")
+			return r.reloadErr
+		},
+		OnFullRestart:    func(reason string) { r.calls = append(r.calls, "reason:"+reason) },
+		OnPartialFailure: func(err error) { r.calls = append(r.calls, "failed:"+err.Error()) },
+	})
 }
 
-func (r *recordingConfigCoreLifecycle) restartCoreLocked() error {
-	r.calls = append(r.calls, "restart")
-	return r.restartErr
-}
-
-func TestApplyCoreSaveEffectLockedFallsBackToFullRestartAfterPartialReloadError(t *testing.T) {
-	initSettingTestDB(t)
-	plan := newConfigSavePlan(singboxapply.ObjectOutbounds.String())
-	plan.MergeOutboundChange(&singboxapply.Change{ReloadIDs: []uint{11}})
-
-	lifecycle := &recordingConfigCoreLifecycle{}
-	service := &ConfigService{
-		Runtime:           NewRuntime(runningCoreForConfigSaveTest(t)),
-		coreObjectApplier: &recordingConfigCoreObjectApplier{fail: "restart outbounds:11"},
-		coreLifecycle:     lifecycle,
-	}
-
-	if err := service.applyCoreSaveEffectLocked(plan); err != nil {
+func TestApplyCommittedFallsBackToFullRestartAfterPartialReloadError(t *testing.T) {
+	var plan Plan
+	plan.MergeOutboundChange(&Change{ReloadIDs: []uint{11}})
+	core := recordingCore{running: true, reloadErr: errors.New("reload failed")}
+	if err := core.commit(plan); err != nil {
 		t.Fatal(err)
 	}
-
-	if !reflect.DeepEqual(lifecycle.calls, []string{"restart"}) {
-		t.Fatalf("lifecycle calls = %#v, want full restart fallback", lifecycle.calls)
+	if want := []string{"reload", "failed:reload failed", "restart"}; !reflect.DeepEqual(core.calls, want) {
+		t.Fatalf("lifecycle calls = %v, want %v", core.calls, want)
+	}
+	core.calls = nil
+	core.restartErr = errors.New("restart failed")
+	if err := core.commit(plan); !errors.Is(err, core.reloadErr) || !errors.Is(err, core.restartErr) {
+		t.Fatalf("both partial apply and recovery failures must be visible: %v", err)
 	}
 }
 
-func TestApplyCoreSaveEffectLockedStartsStoppedCoreForObjectChange(t *testing.T) {
-	initSettingTestDB(t)
-	plan := newConfigSavePlan(singboxapply.ObjectOutbounds.String())
-	plan.MergeOutboundChange(&singboxapply.Change{ReloadIDs: []uint{11}})
-
-	lifecycle := &recordingConfigCoreLifecycle{}
-	service := &ConfigService{
-		Runtime:       NewRuntime(coreruntime.NewCore()),
-		coreLifecycle: lifecycle,
-	}
-
-	if err := service.applyCoreSaveEffectLocked(plan); err != nil {
+func TestApplyCommittedStartsStoppedCoreForObjectChange(t *testing.T) {
+	var plan Plan
+	plan.MergeOutboundChange(&Change{ReloadIDs: []uint{11}})
+	var core recordingCore
+	if err := core.commit(plan); err != nil {
 		t.Fatal(err)
 	}
-
-	if !reflect.DeepEqual(lifecycle.calls, []string{"start:force"}) {
-		t.Fatalf("lifecycle calls = %#v, want forced start for stopped core", lifecycle.calls)
+	if want := []string{"start"}; !reflect.DeepEqual(core.calls, want) {
+		t.Fatalf("lifecycle calls = %v, want %v", core.calls, want)
 	}
 }
 
-func TestApplyCoreSaveEffectLockedUsesFullRestartForRestartPlan(t *testing.T) {
-	initSettingTestDB(t)
-	plan := newConfigSavePlan(singboxapply.ObjectConfig.String())
+func TestApplyCommittedUsesFullRestartForRestartPlan(t *testing.T) {
+	var plan Plan
+	plan.MergeOutboundChange(&Change{ReloadIDs: []uint{11}, QuiesceCore: true})
 	plan.RequireCoreRestart("config changed")
-
-	lifecycle := &recordingConfigCoreLifecycle{}
-	service := &ConfigService{
-		Runtime:       NewRuntime(runningCoreForConfigSaveTest(t)),
-		coreLifecycle: lifecycle,
+	if !plan.RequiresCoreQuiescence() {
+		t.Fatal("planner lost the caller's required pre-commit quiescence")
 	}
-
-	if err := service.applyCoreSaveEffectLocked(plan); err != nil {
+	core := recordingCore{running: true}
+	if err := core.commit(plan); err != nil {
 		t.Fatal(err)
 	}
-
-	if !reflect.DeepEqual(lifecycle.calls, []string{"restart"}) {
-		t.Fatalf("lifecycle calls = %#v, want full restart for restart plan", lifecycle.calls)
+	if want := []string{"reason:config changed", "restart"}; !reflect.DeepEqual(core.calls, want) {
+		t.Fatalf("lifecycle calls = %v, want %v", core.calls, want)
 	}
 }
 
-func TestApplyCoreSaveEffectLockedReturnsRestartFailure(t *testing.T) {
-	initSettingTestDB(t)
-	plan := newConfigSavePlan(singboxapply.ObjectConfig.String())
+func TestApplyCommittedReturnsRestartFailure(t *testing.T) {
+	var plan Plan
 	plan.RequireCoreRestart("config changed")
-	want := errors.New("restart failed")
-	lifecycle := &recordingConfigCoreLifecycle{restartErr: want}
-	service := &ConfigService{Runtime: NewRuntime(runningCoreForConfigSaveTest(t)), coreLifecycle: lifecycle}
-
-	err := service.applyCoreSaveEffectLocked(plan)
-	if !errors.Is(err, want) {
+	core := recordingCore{running: true, restartErr: errors.New("restart failed")}
+	if err := core.commit(plan); !errors.Is(err, core.restartErr) {
 		t.Fatalf("restart failure was not returned: %v", err)
 	}
-}
-
-func runningCoreForConfigSaveTest(t *testing.T) *coreruntime.Core {
-	t.Helper()
-	coreInstance := coreruntime.NewCore()
-	setUnexportedFieldForConfigSaveTest(reflect.ValueOf(coreInstance).Elem().FieldByName("isRunning"), reflect.ValueOf(true))
-	return coreInstance
-}
-
-func setUnexportedFieldForConfigSaveTest(field reflect.Value, value reflect.Value) {
-	reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Set(value)
 }

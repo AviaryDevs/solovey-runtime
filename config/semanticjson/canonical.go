@@ -1,4 +1,5 @@
-package coreinboundcontrol
+// Package semanticjson computes bounded, exact revisions of JSON Core options.
+package semanticjson
 
 import (
 	"bytes"
@@ -7,20 +8,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 const maxCanonicalJSONSize = 1 << 20
-
-// exactStrings preserves an empty JSON array and does not mutate the snapshot input.
-func exactStrings(values []string) []string {
-	result := append([]string{}, values...)
-	slices.Sort(result)
-	return slices.Compact(result)
-}
 
 func canonicalJSON(content []byte) ([]byte, error) {
 	if len(content) == 0 || len(content) > maxCanonicalJSONSize {
@@ -203,7 +196,10 @@ func normalizeJSONNumber(value string) (string, error) {
 	return sign + "0." + strings.Repeat("0", -point) + value, nil
 }
 
-func canonicalDigest(content []byte) (string, error) {
+// Digest computes the semantic revision of one bounded JSON value. Duplicate
+// keys and out-of-bound numeric expansion are invalid. This is not a general
+// wire canonicalization or a replacement for provider schema validation.
+func Digest(content []byte) (string, error) {
 	canonical, err := canonicalJSON(content)
 	if err != nil {
 		return "", err
@@ -214,9 +210,4 @@ func canonicalDigest(content []byte) (string, error) {
 func digestBytes(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
-}
-
-func digestValue(value any) string {
-	content, _ := json.Marshal(value)
-	return digestBytes(content)
 }

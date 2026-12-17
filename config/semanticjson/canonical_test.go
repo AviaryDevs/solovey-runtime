@@ -1,32 +1,21 @@
-package coreinboundcontrol
+package semanticjson
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 )
 
-func TestExactStringsPreservesCanonicalSnapshotValues(t *testing.T) {
-	input := []string{"udp", "tcp", "udp", "tcp"}
-	if got := exactStrings(input); !reflect.DeepEqual(got, []string{"tcp", "udp"}) {
-		t.Fatalf("canonical strings: %#v", got)
-	}
-	if !reflect.DeepEqual(input, []string{"udp", "tcp", "udp", "tcp"}) {
-		t.Fatalf("caller input changed: %#v", input)
-	}
-	if empty := exactStrings(nil); empty == nil || len(empty) != 0 {
-		t.Fatalf("empty snapshot values must encode as an array: %#v", empty)
-	}
-}
-
 func TestCanonicalJSONIgnoresMapOrderWhitespaceAndNumberSpelling(t *testing.T) {
-	left, err := canonicalDigest([]byte(`{"b":1.0,"a":{"z":1e2,"x":true}}`))
+	left, err := Digest([]byte(`{"b":1.0,"a":{"z":1e2,"x":true}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	right, err := canonicalDigest([]byte(" { \"a\" : { \"x\" : true, \"z\" : 100 }, \"b\" : 1 } "))
+	right, err := Digest([]byte(" { \"a\" : { \"x\" : true, \"z\" : 100 }, \"b\" : 1 } "))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if left != "8911f3eb87b82ea6251ac766f08a0a706dfec1ed21f89068e6c47f3ce04f9a94" {
+		t.Fatalf("existing semantic revision changed: %s", left)
 	}
 	if left != right {
 		t.Fatalf("canonical digests differ: %s != %s", left, right)

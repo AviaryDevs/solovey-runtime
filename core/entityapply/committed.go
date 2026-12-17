@@ -1,165 +1,47 @@
-package service
+package entityapply
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
-	"time"
-
-	"github.com/AviaryDevs/solovey-backend/realtime"
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	"github.com/AviaryDevs/solovey-runtime/core/entityapply"
-	singboxapply "github.com/AviaryDevs/solovey-ui/internal/singbox/apply"
-	logger "github.com/AviaryDevs/solovey-ui/logger"
-
-	"gorm.io/gorm"
 )
 
-type configSavePlan struct {
-	singboxapply.Plan
+// CommittedCore binds a local Core to the consumer's admitted lifecycle and
+// persistence adapter. Start reconciles an intentionally available stopped Core.
+// Observers are optional and do not own decisions or retry work.
+type CommittedCore struct {
+	IsRunning        func() bool
+	Start            func() error
+	Restart          func() error
+	ApplyObjects     func(Changes) error
+	OnFullRestart    func(reason string)
+	OnPartialFailure func(error)
 }
 
-type ComponentConfigChangeEffects struct {
-	PrimaryObject  string
-	IncludeObjects []string
-	CoreRestart    bool
-	RestartReason  string
-}
-
-var subscriptionOutputCacheInvalidator = struct {
-	sync.RWMutex
-	fn func()
-}{}
-
-func RegisterSubscriptionOutputCacheInvalidator(fn func()) {
-	subscriptionOutputCacheInvalidator.Lock()
-	subscriptionOutputCacheInvalidator.fn = fn
-	subscriptionOutputCacheInvalidator.Unlock()
-}
-
-func invalidateSubscriptionOutputCache() {
-	subscriptionOutputCacheInvalidator.RLock()
-	invalidate := subscriptionOutputCacheInvalidator.fn
-	subscriptionOutputCacheInvalidator.RUnlock()
-	if invalidate != nil {
-		invalidate()
+// ApplyCommitted applies a saved change or recovers it with one full restart.
+// The caller holds its Core lifecycle ownership and must first commit the store
+// and confirm local Core startup/apply is allowed (for example, no maintenance hold).
+// This function does not start workers, acquire permissions or commit storage.
+func ApplyCommitted(plan Plan, core CommittedCore) error {
+	if core.IsRunning == nil || core.Start == nil || core.Restart == nil || core.ApplyObjects == nil {
+		return errors.New("committed Core apply binding is incomplete")
 	}
-}
-
-// InvalidateSubscriptionCaches discards derived public subscription output
-// after a committed mutation that does not use the config-save transaction.
-func InvalidateSubscriptionCaches() {
-	invalidateSubscriptionOutputCache()
-}
-
-func newConfigSavePlan(primaryObject string) configSavePlan {
-	return configSavePlan{Plan: singboxapply.NewPlan(primaryObject)}
-}
-
-func (s *ConfigService) recordConfigChange(tx *gorm.DB, loginUser string, obj string, act string, data json.RawMessage) error {
-	return tx.Create(&model.Changes{
-		DateTime: time.Now().Unix(),
-		Actor:    loginUser,
-		Key:      obj,
-		Action:   act,
-		Obj:      redactChangePayload(data),
-	}).Error
-}
-
-func (s *ConfigService) RecordComponentConfigChange(tx *gorm.DB, loginUser string, obj string, act string, payload any) error {
-	data, err := marshalConfigChangePayload(payload)
-	if err != nil {
-		return err
-	}
-	return s.recordConfigChange(tx, loginUser, obj, act, data)
-}
-
-func marshalConfigChangePayload(payload any) (json.RawMessage, error) {
-	switch value := payload.(type) {
-	case nil:
-		return json.RawMessage("null"), nil
-	case json.RawMessage:
-		return value, nil
-	case []byte:
-		return json.RawMessage(value), nil
-	default:
-		return json.Marshal(value)
-	}
-}
-
-func (s *ConfigService) ApplyComponentConfigChangeEffects(effects ComponentConfigChangeEffects) {
-	s.setLastUpdate(time.Now().Unix())
-	if !effects.CoreRestart {
-		realtime.Publish(realtime.TopicConfigInvalidated, nil)
-		return
-	}
-	primaryObject := effects.PrimaryObject
-	if primaryObject == "" {
-		primaryObject = "component"
-	}
-	plan := newConfigSavePlan(primaryObject)
-	plan.IncludeObjects(effects.IncludeObjects...)
-	plan.RequireCoreRestart(effects.RestartReason)
-	if err := s.applyConfigSaveEffects(plan, nil); err != nil {
-		logger.Error("sing-box component configuration sync failed: ", err)
-	}
-}
-
-func (s *ConfigService) applyConfigSaveEffects(plan configSavePlan, afterCommitEffects []ConfigSaveAfterCommit) error {
-	publishConfigSaveEffects(afterCommitEffects)
-	return s.applyCoreSaveEffect(plan)
-}
-
-func publishConfigSaveEffects(afterCommitEffects []ConfigSaveAfterCommit) {
-	for _, effect := range afterCommitEffects {
-		if effect != nil {
-			effect()
-		}
-	}
-	realtime.Publish(realtime.TopicConfigInvalidated, nil)
-	InvalidateSubscriptionCaches()
-}
-
-func (s *ConfigService) applyCoreSaveEffect(plan configSavePlan) error {
-	if s.coreInstance() == nil {
-		return nil
-	}
-	manager := s.runtime().restart()
-	if manager == nil {
-		return errors.New("sing-box post-save sync is unavailable: restart manager is not initialized")
-	}
-	return manager.RunBlocking(func() error {
-		return s.applyCoreSaveEffectLocked(plan)
-	})
-}
-
-func (s *ConfigService) applyCoreSaveEffectLocked(plan configSavePlan) error {
-	coreInstance := s.coreInstance()
-	if coreInstance == nil {
-		return nil
-	}
-	if held, err := s.maintenanceHeldLocked(); err != nil || held {
-		return err
-	}
-	lifecycle := s.configCoreLifecycle()
 	if plan.RequiresCoreRestart() {
-		if reason := plan.RestartReason(); reason != "" {
-			logger.Info("sing-box full restart after save: ", reason)
+		if reason := plan.RestartReason(); reason != "" && core.OnFullRestart != nil {
+			core.OnFullRestart(reason)
 		}
-		if coreInstance.IsRunning() {
-			if restartErr := lifecycle.restartCoreLocked(); restartErr != nil {
+		if core.IsRunning() {
+			if restartErr := core.Restart(); restartErr != nil {
 				return fmt.Errorf("restart sing-box after committed configuration change: %w", restartErr)
 			}
 		} else {
-			if startErr := lifecycle.startCoreLocked(true); startErr != nil {
+			if startErr := core.Start(); startErr != nil {
 				return fmt.Errorf("start sing-box after committed configuration change: %w", startErr)
 			}
 		}
 		return nil
 	}
-	if !coreInstance.IsRunning() {
-		if startErr := lifecycle.startCoreLocked(true); startErr != nil {
+	if !core.IsRunning() {
+		if startErr := core.Start(); startErr != nil {
 			return fmt.Errorf("start sing-box after committed configuration change: %w", startErr)
 		}
 		return nil
@@ -167,26 +49,16 @@ func (s *ConfigService) applyCoreSaveEffectLocked(plan configSavePlan) error {
 	if !plan.HasObjectChanges() {
 		return nil
 	}
-	if err := s.applyObjectChangesLocked(plan); err == nil {
+	if err := core.ApplyObjects(plan.Changes()); err == nil {
 		return nil
 	} else {
-		logger.Warning("sing-box partial reload after save failed: ", err)
-		if restartErr := lifecycle.restartCoreLocked(); restartErr != nil {
+		if core.OnPartialFailure != nil {
+			core.OnPartialFailure(err)
+		}
+		if restartErr := core.Restart(); restartErr != nil {
 			return errors.Join(fmt.Errorf("apply committed sing-box object changes: %w", err),
 				fmt.Errorf("restart sing-box after failed partial reload: %w", restartErr))
 		}
 	}
 	return nil
-}
-
-func (s *ConfigService) applyObjectChangesLocked(plan configSavePlan) error {
-	// The reload reads the committed Panel rows. Runtime owns only the order
-	// of live effects, not the database or its transactions.
-	changes := entityapply.Changes{
-		Inbounds:  entityapply.ObjectChanges{RemoveTags: plan.RemovedInboundTags(), ReloadIDs: plan.InboundIDs()},
-		Outbounds: entityapply.ObjectChanges{RemoveTags: plan.RemovedOutboundTags(), ReloadIDs: plan.OutboundIDs()},
-		Endpoints: entityapply.ObjectChanges{RemoveTags: plan.RemovedEndpointTags(), ReloadIDs: plan.EndpointIDs()},
-		Services:  entityapply.ObjectChanges{RemoveTags: plan.RemovedServiceTags(), ReloadIDs: plan.ServiceIDs()},
-	}
-	return entityapply.ExecuteObjectChanges(changes, s.configCoreObjectApplier(configDatabase()))
 }
