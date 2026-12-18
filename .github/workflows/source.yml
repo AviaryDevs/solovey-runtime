@@ -77,6 +77,11 @@ jobs:
             echo 'Local runtime execution must not depend on product or component adapters' >&2
             exit 1
           fi
+          shapes=$(go list -deps -tags "$RUNTIME_TAGS" ./network/transportshape)
+          if grep -E '^github\.com/(sagernet/|AviaryDevs/solovey-(runtime/core|platform|backend|ui|node|component-))' <<<"$shapes"; then
+            echo 'Transport shape validation must not link a Core provider' >&2
+            exit 1
+          fi
       - name: Test the selected provider and feature tags
         shell: bash
         run: go test -race -count=1 -timeout=10m -tags "$RUNTIME_TAGS" ./...
