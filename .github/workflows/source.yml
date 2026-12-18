@@ -82,6 +82,11 @@ jobs:
             echo 'Transport shape validation must not link a Core provider' >&2
             exit 1
           fi
+          plans=$(go list -deps -test -tags "$RUNTIME_TAGS" ./network/planner)
+          if grep -qx 'github.com/AviaryDevs/solovey-platform/network/routeevidence' <<<"$plans"; then
+            echo 'Planning may use route facts, not their OS execution package' >&2
+            exit 1
+          fi
       - name: Test the selected provider and feature tags
         shell: bash
         run: go test -race -count=1 -timeout=10m -tags "$RUNTIME_TAGS" ./...

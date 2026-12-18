@@ -7,7 +7,7 @@ import (
 	"strconv"
 
 	"github.com/AviaryDevs/solovey-host/network/intent"
-	"github.com/AviaryDevs/solovey-platform/network/routeevidence"
+	routefacts "github.com/AviaryDevs/solovey-platform/network/routeevidence/facts"
 )
 
 // ZapretNamespaceBackend is the qualification-only adapter. No production
@@ -56,14 +56,14 @@ type ZapretFacts struct {
 	EgressGuard                               bool
 	ReservedMarkBits, ConfiguredSocketMark    uint32
 	OccupiedQueues                            []uint16
-	InstalledEgress                           *routeevidence.ZapretEgress `json:",omitempty"`
-	SystemdSerial                             uint32                      `json:",omitempty"`
-	SystemdQueue                              uint16                      `json:",omitempty"` // assigned by CompileZapretSystemdBatch
-	SystemdFamilies                           *ZapretFamilies             `json:",omitempty"`
-	SystemdBindInterface                      bool                        `json:",omitempty"`
-	SystemdAutoDetectInterface                bool                        `json:",omitempty"`
-	SystemdReplyGuard                         bool                        `json:",omitempty"`
-	SystemdSource4, SystemdSource6            netip.Addr                  `json:",omitzero"`
+	InstalledEgress                           *routefacts.ZapretEgress `json:",omitempty"`
+	SystemdSerial                             uint32                   `json:",omitempty"`
+	SystemdQueue                              uint16                   `json:",omitempty"` // assigned by CompileZapretSystemdBatch
+	SystemdFamilies                           *ZapretFamilies          `json:",omitempty"`
+	SystemdBindInterface                      bool                     `json:",omitempty"`
+	SystemdAutoDetectInterface                bool                     `json:",omitempty"`
+	SystemdReplyGuard                         bool                     `json:",omitempty"`
+	SystemdSource4, SystemdSource6            netip.Addr               `json:",omitzero"`
 }
 
 type ZapretPorts struct {
@@ -313,9 +313,9 @@ func (s ZapretSocketScope) OutboundRef() string  { return s.plan.intent.Outbound
 func (s ZapretSocketScope) StrategyRevision() string {
 	return s.plan.intent.StrategyRevision
 }
-func (s ZapretSocketScope) Egress() routeevidence.ZapretEgress {
+func (s ZapretSocketScope) Egress() routefacts.ZapretEgress {
 	if !s.Valid() {
-		return routeevidence.ZapretEgress{}
+		return routefacts.ZapretEgress{}
 	}
 	return *s.plan.plan.facts.Zapret.InstalledEgress
 }
@@ -362,7 +362,7 @@ func CompileZapretSystemdBatch(requests []intent.ZapretPacketPathIntent, facts [
 		return nil, conflict(ResourceConflict, "zapret socket mark serials")
 	}
 	var queue uint16
-	var egress routeevidence.ZapretEgress
+	var egress routefacts.ZapretEgress
 	plans := make([]ZapretPlan, 0, len(requests))
 	marks := make(map[uint32]bool, len(requests))
 	refs := make(map[string]bool, len(requests))
