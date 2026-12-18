@@ -1,4 +1,4 @@
-package capabilities
+package entityprojection
 
 import (
 	"bytes"
@@ -12,8 +12,8 @@ import (
 // ResolveResource augments a type fact with critical nested capability facts.
 // It never rewrites desired options. Malformed supported options remain the
 // responsibility of the existing candidate/native validator.
-func ResolveResource(category, panelType string, options []byte) Fact {
-	fact := Resolve(category, panelType)
+func (r Resolver) ResolveResource(category, kind string, options []byte) Fact {
+	fact := r.Resolve(category, kind)
 	if !fact.Available || (category != "inbounds" && category != "outbounds" && category != "endpoints") {
 		return fact
 	}
@@ -23,11 +23,16 @@ func ResolveResource(category, panelType string, options []byte) Fact {
 	} else if category == "endpoints" {
 		side = "endpoint"
 	}
-	if fields := registry.CriticalProtocolFields()[panelType+"/"+side]; len(fields) != 0 {
+	fields := registry.CriticalProtocolFields()
+	critical := fields[kind+"/"+side]
+	if len(critical) == 0 && kind != fact.RuntimeType {
+		critical = fields[fact.RuntimeType+"/"+side]
+	}
+	if len(critical) != 0 {
 		var values map[string]json.RawMessage
 		if json.Unmarshal(options, &values) == nil {
 			for key, raw := range values {
-				for field, capability := range fields {
+				for field, capability := range critical {
 					var value string
 					_ = json.Unmarshal(raw, &value)
 					if strings.EqualFold(key, field) && len(raw) != 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) && (!capability.Available || slices.Contains(capability.UnavailableValues, value)) {
@@ -40,7 +45,7 @@ func ResolveResource(category, panelType string, options []byte) Fact {
 			}
 		}
 	}
-	switch panelType {
+	switch fact.RuntimeType {
 	case "vmess", "vless", "trojan":
 		var nested struct {
 			Transport struct {

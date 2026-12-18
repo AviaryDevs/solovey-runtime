@@ -1,4 +1,4 @@
-package entityinbounds
+package compatibility
 
 import (
 	"encoding/json"

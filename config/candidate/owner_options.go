@@ -1,25 +1,21 @@
-package validation
+package candidate
 
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
 
+	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
-	entitycapabilities "github.com/AviaryDevs/solovey-ui/internal/entities/capabilities"
-	entityendpoints "github.com/AviaryDevs/solovey-ui/internal/entities/endpoints"
-	entityinbounds "github.com/AviaryDevs/solovey-ui/internal/entities/inbounds"
-	entityoutbounds "github.com/AviaryDevs/solovey-ui/internal/entities/outbounds"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/ssmcache"
-	entitytls "github.com/AviaryDevs/solovey-ui/internal/entities/tls"
+	"github.com/AviaryDevs/solovey-runtime/config/tlschecks"
+	"github.com/AviaryDevs/solovey-runtime/core/ssmcache"
 )
 
 // OwnerOptionsFindings orders owner facts, without interpreting their fields.
 // Save, Doctor, import, migration and the pinned dry build share this result.
-func OwnerOptionsFindings(source []byte) []diagnostics.Finding {
+func (p Policy) OwnerOptionsFindings(source []byte) []diagnostics.Finding {
 	result := compatibility.BaseOptionsFindings(source)
-	result = append(result, entityendpoints.HostConfigFindings(source)...)
-	result = append(result, ssmcache.ConfigFindings(source)...)
+	result = append(result, compatibility.HostConfigFindings(source)...)
+	result = append(result, ssmcache.ConfigFindings(p.SSMCacheRoot, source)...)
 	var root map[string]json.RawMessage
 	if json.Unmarshal(source, &root) != nil {
 		return result
@@ -37,19 +33,19 @@ func OwnerOptionsFindings(source []byte) []diagnostics.Finding {
 			var kind string
 			_ = json.Unmarshal(fields["type"], &kind)
 			path := fmt.Sprintf("%s[%d]", section, i)
-			fact := entitycapabilities.Resolve(section, kind)
+			fact := p.Entities.Resolve(section, kind)
 			if fact.Known && !fact.SupportedByProduct {
 				result = append(result, diagnostics.Finding{Kind: "capability", Path: path + ".type", Code: "PRODUCT_CAPABILITY_UNAVAILABLE", Severity: diagnostics.Error, Message: "This entity has no product authorization. Registration in the core does not enable it.", MigrationOutcome: diagnostics.UnsupportedLegacy, OperatorActionRequired: true})
 			}
 			if section == "inbounds" {
-				result = append(result, entityinbounds.LegacyOptionsFindings(kind, path, raw)...)
+				result = append(result, compatibility.InboundOptionsFindings(kind, path, raw)...)
 			}
 			if section == "outbounds" {
-				_, local, _ := entityoutbounds.PrepareOptionsUpgrade(kind, path, raw)
+				_, local, _ := compatibility.PrepareOutboundOptionsUpgrade(kind, path, raw)
 				result = append(result, local...)
 			}
 			if tls, present := fields["tls"]; present {
-				_, local, _ := entitytls.PrepareOptionsUpgrade(path+".tls", tls)
+				_, local, _ := tlschecks.PrepareOptionsUpgrade(path+".tls", tls)
 				result = append(result, local...)
 			}
 		}

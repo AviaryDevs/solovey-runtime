@@ -1,4 +1,4 @@
-package outbounds
+package compatibility
 
 import (
 	"encoding/json"
@@ -7,7 +7,7 @@ import (
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 )
 
-func PrepareOptionsUpgrade(kind, path string, source json.RawMessage) (json.RawMessage, []diagnostics.Finding, error) {
+func PrepareOutboundOptionsUpgrade(kind, path string, source json.RawMessage) (json.RawMessage, []diagnostics.Finding, error) {
 	if kind == "dns" || kind == "wireguard" || kind == "shadowsocksr" || kind == "ssr" {
 		findings := []diagnostics.Finding{{Kind: "outbound", Path: path + ".type", Code: "LEGACY_OUTBOUND_TYPE_UNSUPPORTED", Severity: diagnostics.Error, Message: "This legacy outbound has no accepted current product representation. Correct it through its supported semantic owner before retrying; no protocol substitution is inferred.", MigrationOutcome: diagnostics.UnsupportedLegacy, OperatorActionRequired: true}}
 		return source, findings, diagnostics.FirstError(findings)
@@ -59,7 +59,7 @@ func PrepareOptionsUpgrade(kind, path string, source json.RawMessage) (json.RawM
 	return candidate, findings, err
 }
 
-func CompatibilityCatalogue() []diagnostics.CompatibilityFact {
+func OutboundCompatibilityCatalogue() []diagnostics.CompatibilityFact {
 	return []diagnostics.CompatibilityFact{
 		{ID: "DEP-13", Consumer: "direct outbound override_address/override_port", Classification: "REMOVED", Policy: "Typed zero cleanup only; active outbound overrides require a supported route."},
 		{ID: "DEP-13", Consumer: "direct inbound override_address/override_port", Classification: "SUPPORTED", Policy: "Inbound overrides retain their accepted semantics."},

@@ -1,15 +1,11 @@
-// Package capabilities projects entity-owned identities over official build
-// facts. It does not own persistence, option validation or runtime application.
-package capabilities
+// Package entityprojection resolves the serving view of desired network entities
+// without retaining their options or changing the underlying desired state.
+package entityprojection
 
 import (
-	entitytypes "github.com/AviaryDevs/solovey-backend/entityidentity"
+	"github.com/AviaryDevs/solovey-runtime/config/groupcomposition"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	coreprovider "github.com/AviaryDevs/solovey-ui/core/provider"
-	"github.com/AviaryDevs/solovey-ui/internal/components/profile"
 )
-
-const Schema = "solovey-ui/entity-capabilities/v1"
 
 type Fact struct {
 	registry.Fact
@@ -21,37 +17,52 @@ type Fact struct {
 	PlatformDependencyAvailable *bool  `json:"platformDependencyAvailable,omitempty"`
 }
 
-type Snapshot struct {
-	WireGuardDevices    bool                  `json:"wireGuardDevices"`
-	Schema              string                `json:"schema"`
-	ComponentProfile    string                `json:"componentProfile"`
-	Facts               []Fact                `json:"facts"`
-	Provider            coreprovider.Identity `json:"provider"`
-	MulticastInterfaces []string              `json:"multicastInterfaces,omitempty"`
+// Identity describes a caller's desired-state vocabulary. Hidden aliases are
+// accepted only in rendered Core options, not as standalone desired entities.
+type Identity struct {
+	RuntimeType string
+	Hidden      bool
+	Known       bool // Recognized by the caller even outside this category.
 }
 
-func Resolve(category, panelType string) Fact {
-	if registry.Resolve(category, entitytypes.RuntimeType(category, panelType)).RuntimeDependency != "" {
-		return ResolveWithEnvironment(category, panelType, ObserveEnvironment())
+// Resolver uses the linked Core registry by default. A consumer may map its
+// stored vocabulary and name its pinned provider without changing eligibility.
+type Resolver struct {
+	Identify             func(category, kind string) Identity
+	RequiredProviderName func(buildTag string) string
+}
+
+func (r Resolver) identity(category, kind string) Identity {
+	if r.Identify != nil {
+		return r.Identify(category, kind)
 	}
-	return ResolveWithEnvironment(category, panelType, Environment{})
+	if category == "inbounds" || category == "outbounds" {
+		return Identity{RuntimeType: groupcomposition.RuntimeType(kind)}
+	}
+	return Identity{RuntimeType: kind}
 }
 
-func ResolveWithEnvironment(category, panelType string, environment Environment) Fact {
-	runtimeType := entitytypes.RuntimeType(category, panelType)
-	runtimeFact := registry.Resolve(category, runtimeType)
-	// A runtime alias may share a name with an existing, explicitly mapped
-	// Panel identity (the Panel failover policy maps to selector).
-	contextSupported := runtimeFact.Known && (!entitytypes.IsRuntimeOnly(category, panelType) || runtimeType != panelType)
+func (r Resolver) Resolve(category, kind string) Fact {
+	identity := r.identity(category, kind)
+	runtimeFact := registry.Resolve(category, identity.RuntimeType)
+	var environment Environment
+	if runtimeFact.RuntimeDependency != "" {
+		environment = ObserveEnvironment()
+	}
+	return r.resolve(kind, identity, runtimeFact, environment)
+}
+
+func (r Resolver) ResolveWithEnvironment(category, kind string, environment Environment) Fact {
+	identity := r.identity(category, kind)
+	return r.resolve(kind, identity, registry.Resolve(category, identity.RuntimeType), environment)
+}
+
+func (r Resolver) resolve(kind string, identity Identity, runtimeFact registry.Fact, environment Environment) Fact {
+	contextSupported := runtimeFact.Known && !identity.Hidden
 	if !contextSupported {
+		runtimeFact.Known = runtimeFact.Known || identity.Known
 		for _, fact := range registry.Facts() {
-			if fact.Type == panelType {
-				runtimeFact.Known = true
-				break
-			}
-		}
-		for _, mapping := range entitytypes.Mappings() {
-			if mapping.Type == panelType {
+			if fact.Type == kind {
 				runtimeFact.Known = true
 				break
 			}
@@ -60,74 +71,16 @@ func ResolveWithEnvironment(category, panelType string, environment Environment)
 			runtimeFact.Reason = "KNOWN_BUT_UNSUPPORTED_ENTITY_CONTEXT"
 		}
 	}
-	runtimeFact.Type = panelType
+	runtimeFact.Type = kind
 	eligible, dependencyAvailable, reason := environmentEligibility(runtimeFact.RuntimeDependency, environment)
 	if contextSupported && runtimeFact.Available() && reason != "" {
 		runtimeFact.Reason = reason
 	}
-	return Fact{Fact: runtimeFact, RuntimeType: runtimeType, ContextSupported: contextSupported, RequiredProvider: coreprovider.RequiredProviderName(runtimeFact.BuildTag),
+	var requiredProvider string
+	if r.RequiredProviderName != nil {
+		requiredProvider = r.RequiredProviderName(runtimeFact.BuildTag)
+	}
+	return Fact{Fact: runtimeFact, RuntimeType: identity.RuntimeType, ContextSupported: contextSupported, RequiredProvider: requiredProvider,
 		RuntimeEligible: &eligible, PlatformDependencyAvailable: &dependencyAvailable,
 		Available: contextSupported && runtimeFact.Available() && eligible && dependencyAvailable}
-}
-
-func Current() Snapshot {
-	return CurrentWithEnvironment(ObserveEnvironment())
-}
-
-func CurrentWithEnvironment(environment Environment) Snapshot {
-	result := Snapshot{Schema: Schema, ComponentProfile: profile.Binary, Facts: []Fact{}, Provider: coreprovider.Current(), MulticastInterfaces: environment.MulticastNames(), WireGuardDevices: registry.WireGuardDeviceManagementAvailable()}
-	for _, fact := range registry.Facts() {
-		if entitytypes.IsRuntimeOnly(fact.Category, fact.Type) {
-			continue
-		}
-		result.Facts = append(result.Facts, ResolveWithEnvironment(fact.Category, fact.Type, environment))
-	}
-	for _, mapping := range entitytypes.Mappings() {
-		result.Facts = append(result.Facts, ResolveWithEnvironment(mapping.Category, mapping.Type, environment))
-	}
-	return result
-}
-
-// Resolve interprets a captured target snapshot at the same semantic owner as
-// the live resolver. Missing or contradictory target facts fail closed.
-func (s Snapshot) Resolve(category, panelType string) Fact {
-	result := Fact{Fact: registry.Fact{Category: category, Type: panelType, Reason: "UNKNOWN_ENTITY_TYPE"}, RuntimeType: entitytypes.RuntimeType(category, panelType)}
-	if s.Schema != Schema {
-		result.Reason = "CAPABILITY_SNAPSHOT_UNAVAILABLE"
-		return result
-	}
-	identity := ResolveWithEnvironment(category, panelType, Environment{})
-	if !identity.ContextSupported {
-		result.Known = identity.Known
-		result.Reason = identity.Reason
-		return result
-	}
-	for _, fact := range s.Facts {
-		if fact.Category == category && fact.Type == panelType {
-			result = fact
-			result.RuntimeEligible = copyEligibility(fact.RuntimeEligible)
-			result.PlatformDependencyAvailable = copyEligibility(fact.PlatformDependencyAvailable)
-			legacy := identity.RuntimeDependency == ""
-			result.Available = fact.Known && fact.ContextSupported && fact.Registered && fact.Compiled && fact.SupportedByProduct && fact.Available && fact.RuntimeType == entitytypes.RuntimeType(category, panelType) && fact.RuntimeDependency == identity.RuntimeDependency && optionalEligibility(fact.RuntimeEligible, legacy) && optionalEligibility(fact.PlatformDependencyAvailable, legacy)
-			if !result.Available && result.Reason == "" {
-				result.Reason = "CAPABILITY_SNAPSHOT_UNAVAILABLE"
-			}
-			return result
-		}
-		if fact.Type == panelType {
-			result.Known = true
-		}
-	}
-	if result.Known {
-		result.Reason = "KNOWN_BUT_UNSUPPORTED_ENTITY_CONTEXT"
-	}
-	return result
-}
-
-func copyEligibility(value *bool) *bool {
-	if value == nil {
-		return nil
-	}
-	copy := *value
-	return &copy
 }

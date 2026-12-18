@@ -1,4 +1,4 @@
-package capabilities
+package entityprojection
 
 import (
 	"github.com/AviaryDevs/solovey-platform/dnsevidence"
@@ -43,13 +43,6 @@ func environmentEligibility(dependency string, e Environment) (bool, bool, strin
 	default:
 		return false, false, "RUNTIME_DEPENDENCY_UNKNOWN"
 	}
-}
-
-func optionalEligibility(value *bool, legacy bool) bool {
-	if value == nil {
-		return legacy
-	}
-	return *value
 }
 
 func ObserveEnvironment() Environment { return dnsevidence.ObserveEnvironment() }

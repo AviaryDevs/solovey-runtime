@@ -1,29 +1,27 @@
-package validation
+// Package configcheck validates a prepared candidate against the linked Core.
+package configcheck
 
 import (
 	"context"
-	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
 
+	"github.com/AviaryDevs/solovey-runtime/config/candidate"
+	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
+	"github.com/AviaryDevs/solovey-runtime/config/protocol"
 	"github.com/AviaryDevs/solovey-runtime/config/rules"
+	"github.com/AviaryDevs/solovey-runtime/config/tlschecks"
 	corebox "github.com/AviaryDevs/solovey-runtime/core/box"
 	corelogging "github.com/AviaryDevs/solovey-runtime/core/logging"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	entityinbounds "github.com/AviaryDevs/solovey-ui/internal/entities/inbounds"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/ssmcache"
-	entitytls "github.com/AviaryDevs/solovey-ui/internal/entities/tls"
-	singboxconfig "github.com/AviaryDevs/solovey-ui/internal/singbox/config"
 	"github.com/sagernet/sing-box/option"
 )
 
-type DryChecker struct{}
-
-func NewDryChecker() DryChecker {
-	return DryChecker{}
+type DryChecker struct {
+	Policy candidate.Policy
 }
 
-func (DryChecker) ValidateConfig(sbConfig []byte) error {
-	ctx, opt, err := decodeConfig(sbConfig)
+func (c DryChecker) ValidateConfig(sbConfig []byte) error {
+	ctx, opt, err := c.decodeConfig(sbConfig)
 	if err != nil {
 		return err
 	}
@@ -37,24 +35,25 @@ func (DryChecker) ValidateConfig(sbConfig []byte) error {
 // ValidateConfigShape uses the same owner checks and pinned decoder without
 // constructing transports or reading local rule-set/certificate files. Draft
 // previews use it before the asset owner prepares the complete apply candidate.
-func (DryChecker) ValidateConfigShape(sbConfig []byte) error {
-	_, _, err := decodeConfig(sbConfig)
+func (c DryChecker) ValidateConfigShape(sbConfig []byte) error {
+	_, _, err := c.decodeConfig(sbConfig)
 	return err
 }
 
-func decodeConfig(sbConfig []byte) (context.Context, option.Options, error) {
-	ctx := registry.Context(registry.WithSSMCacheRoot(context.Background(), ssmcache.Root()))
+func (c DryChecker) decodeConfig(sbConfig []byte) (context.Context, option.Options, error) {
+	ctx := registry.Context(registry.WithSSMCacheRoot(context.Background(), c.Policy.SSMCacheRoot))
 	var opt option.Options
-	if err := diagnostics.FirstError(OwnerOptionsFindings(sbConfig)); err != nil {
+	if err := diagnostics.FirstError(c.Policy.OwnerOptionsFindings(sbConfig)); err != nil {
 		return ctx, opt, err
 	}
-	if err := diagnostics.FirstError(entitytls.CertificateConfigFindings(sbConfig)); err != nil {
+	certificates, _ := c.Policy.ProjectCertificates(sbConfig, nil)
+	if err := diagnostics.FirstError(certificates.Findings); err != nil {
 		return ctx, opt, err
 	}
-	if err := diagnostics.FirstError(entitytls.TLSConfigFindings(sbConfig)); err != nil {
+	if err := diagnostics.FirstError(tlschecks.TLSConfigFindings(sbConfig, c.Policy.AdmitTLS)); err != nil {
 		return ctx, opt, err
 	}
-	if err := diagnostics.FirstError(entitytls.ProtocolValidator().ConfigFindings(sbConfig)); err != nil {
+	if err := diagnostics.FirstError((protocol.Validator{AdmitTLS: c.Policy.AdmitTLS}).ConfigFindings(sbConfig)); err != nil {
 		return ctx, opt, err
 	}
 	if _, err := rules.ValidateRuleConditions(sbConfig); err != nil {
@@ -63,13 +62,13 @@ func decodeConfig(sbConfig []byte) (context.Context, option.Options, error) {
 	if _, err := compatibility.ValidateDNSConfig(sbConfig); err != nil {
 		return ctx, opt, err
 	}
-	if err := diagnostics.FirstError(singboxconfig.CurrentDNSRuntimeFindings(sbConfig)); err != nil {
+	if err := diagnostics.FirstError(c.Policy.Entities.CurrentDNSRuntimeFindings(sbConfig)); err != nil {
 		return ctx, opt, err
 	}
-	if _, err := singboxconfig.ValidateHTTPConfig(sbConfig); err != nil {
+	if _, err := compatibility.ValidateHTTPConfig(sbConfig, c.Policy.ManagedRuleSet); err != nil {
 		return ctx, opt, err
 	}
-	if err := diagnostics.FirstError(entityinbounds.TUNDNSFindings(sbConfig)); err != nil {
+	if err := diagnostics.FirstError(compatibility.TUNDNSFindings(sbConfig)); err != nil {
 		return ctx, opt, err
 	}
 	if err := opt.UnmarshalJSONContext(ctx, sbConfig); err != nil {

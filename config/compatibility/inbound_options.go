@@ -1,4 +1,4 @@
-package entityinbounds
+package compatibility
 
 import (
 	"bytes"
@@ -12,15 +12,15 @@ import (
 	"github.com/sagernet/sing/common/json/badoption"
 )
 
-type OptionsUpgrade struct {
+type InboundOptionsUpgrade struct {
 	Candidate json.RawMessage
 	Findings  []diagnostics.Finding
 }
 
-// PrepareOptionsUpgrade interprets listen and TUN sentinels at their owner.
+// PrepareInboundOptionsUpgrade interprets listen and TUN sentinels.
 // Active removed options have no guessed equivalent in route or DNS rules.
-func PrepareOptionsUpgrade(kind, path string, source json.RawMessage) (OptionsUpgrade, error) {
-	result := OptionsUpgrade{Candidate: bytes.Clone(source)}
+func PrepareInboundOptionsUpgrade(kind, path string, source json.RawMessage) (InboundOptionsUpgrade, error) {
+	result := InboundOptionsUpgrade{Candidate: bytes.Clone(source)}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(source, &fields) != nil || fields == nil {
 		return result, fmt.Errorf("inbound options must be an object")
@@ -85,15 +85,15 @@ func listenFinding(path, code string, failure bool) diagnostics.Finding {
 	return diagnostics.Finding{Kind: "inbound", Path: path, Code: code, Severity: severity, Message: message, MigrationOutcome: outcome, AutomaticAvailable: !failure, OperatorActionRequired: failure}
 }
 
-func LegacyOptionsFindings(kind, path string, source json.RawMessage) []diagnostics.Finding {
-	result, err := PrepareOptionsUpgrade(kind, path, source)
+func InboundOptionsFindings(kind, path string, source json.RawMessage) []diagnostics.Finding {
+	result, err := PrepareInboundOptionsUpgrade(kind, path, source)
 	if err != nil && len(result.Findings) == 0 {
 		return []diagnostics.Finding{listenFinding(path, "INBOUND_OPTIONS_INVALID", true)}
 	}
 	return result.Findings
 }
 
-func CompatibilityCatalogue() []diagnostics.CompatibilityFact {
+func InboundCompatibilityCatalogue() []diagnostics.CompatibilityFact {
 	return []diagnostics.CompatibilityFact{
 		{ID: "DEP-12", Consumer: "listen.sniff/sniff_override_destination/sniff_timeout/domain_strategy/udp_disable_domain_unmapping", Classification: "REMOVED", Policy: "Typed zero cleanup only; active intent has no inferred route-action replacement."},
 		{ID: "DEP-14", Consumer: "listen.proxy_protocol/proxy_protocol_accept_no_header", Classification: "REMOVED", Policy: "False cleanup only; active listen proxy protocol is unsupported."},

@@ -1,4 +1,4 @@
-package endpoints
+package compatibility
 
 import (
 	"encoding/json"
