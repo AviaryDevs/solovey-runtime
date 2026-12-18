@@ -1,51 +1,95 @@
-package singboxconfig
+// Package rulesetassets prepares a caller-admitted managed rule set. It does
+// not choose sources, grant download authority, or select storage paths.
+package rulesetassets
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/AviaryDevs/solovey-backend/security/ssrf"
+	"github.com/AviaryDevs/solovey-platform/durablefs"
 	"github.com/AviaryDevs/solovey-runtime/config/baseconfig"
+	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
-	configstorage "github.com/AviaryDevs/solovey-ui/config/storage"
-	"github.com/AviaryDevs/solovey-ui/util/common"
 	"github.com/sagernet/sing-box/common/srs"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 )
 
-const (
-	managedRuSmartRuleSetTag          = "preset-ru-direct-geosite"
-	managedRuSmartRuleSetRelativePath = "rulesets/geosite-ru-smart/direct-ru.srs"
-	managedRuSmartDatFilename         = "geosite.dat"
-	managedRuSmartCategory            = "direct-ru"
-	managedRuSmartSourceURL           = "https://github.com/wastrel-g/geosite-ru-smart/releases/latest/download/geosite.dat"
-	managedRuSmartDownloadLimit       = 16 << 20
-	managedRuSmartDownloadTimeout     = 45 * time.Second
-	managedRuSmartRefreshInterval     = 24 * time.Hour
-)
-
-type geositeRuSmartDownloader func(ctx context.Context, sourceURL string) ([]byte, error)
-
-var downloadGeositeRuSmart geositeRuSmartDownloader = downloadGeositeRuSmartHTTP
-
-func managedRuSmartRuleSetPath() string {
-	return configstorage.CachePath(filepath.FromSlash(managedRuSmartRuleSetRelativePath))
+// GeositeAsset prepares one managed local SRS from a V2Ray geosite category.
+// Download must enforce the composer's source, transport and size policy.
+type GeositeAsset struct {
+	RuntimePath     string
+	SourcePath      string
+	Category        string
+	RefreshInterval time.Duration
+	Download        func(context.Context) ([]byte, error)
 }
 
-func managedRuSmartDatPath() string {
-	return filepath.Join(filepath.Dir(managedRuSmartRuleSetPath()), managedRuSmartDatFilename)
+func (a GeositeAsset) Ensure(ctx context.Context) error {
+	ready := readyFile(a.RuntimePath)
+	if ready {
+		if info, err := os.Stat(a.RuntimePath); err == nil && time.Since(info.ModTime()) < a.RefreshInterval {
+			return nil
+		}
+	}
+	if a.Download == nil {
+		return errors.New("managed geosite source is unavailable")
+	}
+	data, err := a.Download(ctx)
+	if err != nil {
+		if ready {
+			return nil
+		}
+		return err
+	}
+	compiled, err := CompileGeosite(data, a.Category)
+	if err != nil {
+		return err
+	}
+	if err := durablefs.WriteCacheFile(a.SourcePath, data, 0o644); err != nil {
+		return err
+	}
+	if err := durablefs.WriteCacheFile(a.RuntimePath, compiled, 0o644); err != nil {
+		return err
+	}
+	if !readyFile(a.RuntimePath) {
+		return errors.New("compiled RU smart rule-set did not validate")
+	}
+	return nil
 }
 
-func managedRuleSetConfigUsesRuSmart(data json.RawMessage) (bool, error) {
+func ValidSRS(source io.Reader) bool {
+	set, err := srs.Read(source, false)
+	if err != nil {
+		return false
+	}
+	plain, err := set.Upgrade()
+	return err == nil && len(plain.Rules) > 0
+}
+
+func readyFile(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	return ValidSRS(file)
+}
+
+func readRawString(object map[string]json.RawMessage, key string) string {
+	var value string
+	_ = json.Unmarshal(object[key], &value)
+	return value
+}
+
+func Uses(data json.RawMessage, asset compatibility.ManagedRuleSet) (bool, error) {
 	var top struct {
 		Route struct {
 			RuleSet []map[string]json.RawMessage `json:"rule_set"`
@@ -60,54 +104,19 @@ func managedRuleSetConfigUsesRuSmart(data json.RawMessage) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if finding := managedRuSmartRuleSet().IdentityFinding(ruleSet, tags, fmt.Sprintf("route.rule_set[%d]", i)); finding != nil {
+		if finding := asset.IdentityFinding(ruleSet, tags, fmt.Sprintf("route.rule_set[%d]", i)); finding != nil {
 			return false, diagnostics.FirstError([]diagnostics.Finding{*finding})
 		}
 		for _, tag := range tags {
-			uses = uses || tag == managedRuSmartRuleSetTag
+			uses = uses || tag == asset.Tag
 		}
 		initial := readRawString(ruleSet, "initial_path")
-		uses = uses || initial == managedRuSmartRuleSetRelativePath || initial == managedRuSmartRuleSetPath()
+		uses = uses || initial != "" && (initial == asset.StoredPath || initial == asset.RuntimePath)
 	}
 	return uses, nil
 }
 
-func EnsureManagedRuleSetsForConfig(data json.RawMessage) error {
-	usesRuSmart, err := managedRuleSetConfigUsesRuSmart(data)
-	if err != nil {
-		return err
-	}
-	if !usesRuSmart {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), managedRuSmartDownloadTimeout)
-	defer cancel()
-	_, err = ensureGeositeRuSmartDirectRuleSet(ctx)
-	if err != nil {
-		return common.NewError("prepare RU smart rule-set: ", err)
-	}
-	return nil
-}
-
-// NormalizeBaseConfig applies the Panel storage-path policy while Runtime
-// owns the shared validation and encoding of the base document.
-func NormalizeBaseConfig(data json.RawMessage) (string, error) {
-	return baseconfig.NormalizeBaseConfig(data, func(raw json.RawMessage) (json.RawMessage, error) {
-		projected, _, err := NormalizeManagedRuleSetsForStorage(raw)
-		return projected, err
-	})
-}
-
-func NormalizeManagedRuleSetsForStorage(data json.RawMessage) (json.RawMessage, bool, error) {
-	return rewriteManagedRuSmartRuleSet(data, managedRuSmartRuleSetRelativePath)
-}
-
-func RewriteManagedRuleSetsForRuntime(data json.RawMessage) (json.RawMessage, error) {
-	rewritten, _, err := rewriteManagedRuSmartRuleSet(data, managedRuSmartRuleSetPath())
-	return rewritten, err
-}
-
-func rewriteManagedRuSmartRuleSet(data json.RawMessage, path string) (json.RawMessage, bool, error) {
+func Rewrite(data json.RawMessage, asset compatibility.ManagedRuleSet, path string) (json.RawMessage, bool, error) {
 	var top map[string]any
 	if err := json.Unmarshal(data, &top); err != nil {
 		return data, false, err
@@ -127,7 +136,7 @@ func rewriteManagedRuSmartRuleSet(data json.RawMessage, path string) (json.RawMe
 		if !ok {
 			continue
 		}
-		if initial := stringAny(ruleSet["initial_path"]); initial == managedRuSmartRuleSetRelativePath || initial == managedRuSmartRuleSetPath() {
+		if initial := stringAny(ruleSet["initial_path"]); initial != "" && (initial == asset.StoredPath || initial == asset.RuntimePath) {
 			if initial != path {
 				ruleSet["initial_path"] = path
 				changed = true
@@ -137,7 +146,7 @@ func rewriteManagedRuSmartRuleSet(data json.RawMessage, path string) (json.RawMe
 		tags, _ := baseconfig.RuleSetTags(rawTag)
 		managed := false
 		for _, tag := range tags {
-			managed = managed || tag == managedRuSmartRuleSetTag
+			managed = managed || tag == asset.Tag
 		}
 		if !managed {
 			continue
@@ -145,7 +154,7 @@ func rewriteManagedRuSmartRuleSet(data json.RawMessage, path string) (json.RawMe
 		var owned map[string]json.RawMessage
 		encoded, _ := json.Marshal(ruleSet)
 		_ = json.Unmarshal(encoded, &owned)
-		if finding := managedRuSmartRuleSet().IdentityFinding(owned, tags, "route.rule_set"); finding != nil {
+		if finding := asset.IdentityFinding(owned, tags, "route.rule_set"); finding != nil {
 			return data, false, diagnostics.FirstError([]diagnostics.Finding{*finding})
 		}
 		if stringAny(ruleSet["type"]) != C.RuleSetTypeLocal {
@@ -178,61 +187,8 @@ func stringAny(value any) string {
 	return ""
 }
 
-func ensureGeositeRuSmartDirectRuleSet(ctx context.Context) (string, error) {
-	ruleSetPath := managedRuSmartRuleSetPath()
-	ready := geositeRuSmartRuleSetReady(ruleSetPath)
-	if ready && !geositeRuSmartRuleSetStale(ruleSetPath) {
-		return ruleSetPath, nil
-	}
-
-	data, err := downloadGeositeRuSmart(ctx, managedRuSmartSourceURL)
-	if err != nil {
-		if ready {
-			return ruleSetPath, nil
-		}
-		return "", err
-	}
-	ruleSetBytes, err := compileGeositeRuSmartDirect(data)
-	if err != nil {
-		return "", err
-	}
-
-	if err := writeFileAtomic(managedRuSmartDatPath(), data, 0o644); err != nil {
-		return "", err
-	}
-	if err := writeFileAtomic(ruleSetPath, ruleSetBytes, 0o644); err != nil {
-		return "", err
-	}
-	if !geositeRuSmartRuleSetReady(ruleSetPath) {
-		return "", common.NewError("compiled RU smart rule-set did not validate")
-	}
-	return ruleSetPath, nil
-}
-
-func geositeRuSmartRuleSetStale(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil {
-		return true
-	}
-	return time.Since(info.ModTime()) >= managedRuSmartRefreshInterval
-}
-
-func geositeRuSmartRuleSetReady(path string) bool {
-	file, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer file.Close()
-	ruleSet, err := srs.Read(file, false)
-	if err != nil {
-		return false
-	}
-	plain, err := ruleSet.Upgrade()
-	return err == nil && len(plain.Rules) > 0
-}
-
-func compileGeositeRuSmartDirect(data []byte) ([]byte, error) {
-	domains, err := readV2RayGeositeCategory(data, managedRuSmartCategory)
+func CompileGeosite(data []byte, category string) ([]byte, error) {
+	domains, err := readV2RayGeositeCategory(data, category)
 	if err != nil {
 		return nil, err
 	}
@@ -253,11 +209,11 @@ func compileGeositeRuSmartDirect(data []byte) ([]byte, error) {
 		case v2rayDomainTypeFull:
 			headless.Domain = append(headless.Domain, value)
 		default:
-			return nil, common.NewError("unsupported geosite domain type: ", domain.Type)
+			return nil, fmt.Errorf("unsupported geosite domain type:  %d", domain.Type)
 		}
 	}
 	if len(headless.Domain) == 0 && len(headless.DomainSuffix) == 0 && len(headless.DomainKeyword) == 0 && len(headless.DomainRegex) == 0 {
-		return nil, common.NewError("geosite category ", managedRuSmartCategory, " is empty")
+		return nil, fmt.Errorf("geosite category  %s  is empty", category)
 	}
 
 	plain := option.PlainRuleSet{
@@ -273,72 +229,4 @@ func compileGeositeRuSmartDirect(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	return output.Bytes(), nil
-}
-
-func downloadGeositeRuSmartHTTP(ctx context.Context, sourceURL string) ([]byte, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, sourceURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("Accept", "application/octet-stream")
-	request.Header.Set("User-Agent", "solovey-ui-geosite-ru-smart/1")
-
-	response, err := ssrf.NewHTTPClient(managedRuSmartDownloadTimeout, "https").Do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-
-	if response.StatusCode != http.StatusOK {
-		return nil, common.NewError("unexpected geosite-ru-smart status: ", response.Status)
-	}
-	if response.ContentLength > managedRuSmartDownloadLimit {
-		return nil, common.NewError("geosite-ru-smart download is too large")
-	}
-
-	body, err := io.ReadAll(io.LimitReader(response.Body, managedRuSmartDownloadLimit+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > managedRuSmartDownloadLimit {
-		return nil, common.NewError("geosite-ru-smart download is too large")
-	}
-	return body, nil
-}
-
-func writeFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err = tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	return os.Chmod(path, perm)
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	shareduri "github.com/AviaryDevs/solovey-runtime/subscriptions/uri"
 	"io"
 	"net"
 	"net/http"
@@ -77,7 +76,7 @@ func (h *websocketMuxParent) NewConnectionEx(ctx context.Context, conn net.Conn,
 // The generated URI is decoded into the selected provider's WebSocket transport.
 // Two real sing-mux streams share that parent, including early handshake bytes
 // and later frames. Literal query/percent paths must survive actual URLSetPath.
-func TestWave4WebSocketURIWorksWithPinnedRuntimeAndMux(t *testing.T) {
+func TestWebSocketURIWorksWithPinnedRuntimeAndMux(t *testing.T) {
 	for _, scenario := range []struct {
 		path string
 		max  uint32
@@ -85,17 +84,17 @@ func TestWave4WebSocketURIWorksWithPinnedRuntimeAndMux(t *testing.T) {
 		max, serverPath := scenario.max, scenario.path
 		t.Run(serverPath+strconv.Itoa(int(max)), func(t *testing.T) {
 			config := json.RawMessage(`{"vless":{"uuid":"11111111-1111-4111-8111-111111111111"}}`)
-			inbound := wave4Inbound(t, "vless", "example.com", map[string]any{"transport": map[string]any{"type": "ws", "path": serverPath, "max_early_data": max, "early_data_header_name": "Sec-WebSocket-Protocol"}}, nil)
-			links, err := Generate(config, inbound, "")
+			inbound := roundTripFixture(t, "vless", "example.com", map[string]any{"transport": map[string]any{"type": "ws", "path": serverPath, "max_early_data": max, "early_data_header_name": "Sec-WebSocket-Protocol"}}, nil)
+			links, err := renderDeliveryFixture(config, inbound, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			parsed, _, err := shareduri.Parse(links[0], 0)
+			parsed, _, err := Parse(links[0], 0)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var options option.V2RayWebsocketOptions
-			if err := json.Unmarshal(wave4JSON(t, (*parsed)["transport"]), &options); err != nil {
+			if err := json.Unmarshal(fixtureDeliveryJSON(t, (*parsed)["transport"]), &options); err != nil {
 				t.Fatal(err)
 			}
 			payload := bytes.Repeat([]byte{0, 1, 127, 255}, 64)

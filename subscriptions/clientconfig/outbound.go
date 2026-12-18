@@ -1,139 +1,78 @@
-package entityinbounds
+// Package clientconfig renders client configurations from consumer-admitted data.
+package clientconfig
 
 import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
 	"strings"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
+	"github.com/AviaryDevs/solovey-host/subscriptions/clientfacts"
+	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
+	"github.com/AviaryDevs/solovey-runtime/config/tlschecks"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	dbschema "github.com/AviaryDevs/solovey-ui/database/schema"
-	clientfacts "github.com/AviaryDevs/solovey-ui/internal/entities/inbounds/clientfacts"
-
-	"github.com/AviaryDevs/solovey-ui/internal/entities/transportcredentials"
-	"github.com/AviaryDevs/solovey-ui/util/common"
-	"gorm.io/gorm"
 )
 
-// Fill Inbound's out_json
-func FillOutboundJSON(i *model.Inbound, hostname string) error {
-	return fillOutboundJSON(i, hostname, true)
+type Template struct {
+	Type, Tag, Hostname string
+	Options, Previous   json.RawMessage
+	HasTLS, Legacy      bool
+	TLS                 *tlschecks.ClientTLS
 }
 
-func FillOutboundJSONFromDB(db *gorm.DB, i *model.Inbound, hostname string) error {
-	legacy, err := dbschema.LegacyProjection(db)
-	if err != nil {
-		return err
+// BuildOutboundTemplate maintains the generated fields in a client-side
+// outbound. It neither loads serving state nor masks any durable credentials.
+// A protocol without a JSON projection returns a nil template.
+func BuildOutboundTemplate(input Template) (json.RawMessage, error) {
+	if fact, ok := clientfacts.Resolve(input.Type); !ok || !fact.JSON {
+		return nil, nil
 	}
-	return fillOutboundJSON(i, hostname, legacy)
-}
-
-// OutboundDeliveryCopy also derives templates for native rows created before
-// their serializer was enabled. Published addresses stay the destination owner;
-// an absent historical address is a repair requirement, never a guessed host.
-func OutboundDeliveryCopy(db *gorm.DB, inbound *model.Inbound) (*model.Inbound, error) {
-	copy, err := TransportDeliveryCopy(db, inbound)
-	if err != nil || copy == nil {
-		return copy, err
-	}
-	if copy.Type == "hysteria2" {
-		_, realm, err := inboundRealmFields(copy.Options)
-		if err != nil {
-			return nil, err
-		}
-		if realm != nil {
-			if err := FillOutboundJSONFromDB(db, copy, ""); err != nil {
-				return nil, err
-			}
-			return realmOutboundDeliveryCopy(db, copy, realm)
-		}
-	}
-	if (copy.Type != "mieru" && copy.Type != "trusttunnel" && copy.Type != "sudoku" && copy.Type != "ssh") || !clientfacts.CanDeliver(copy.Type, "json") {
-		return copy, nil
-	}
-	var template map[string]any
-	if len(bytes.TrimSpace(copy.OutJson)) != 0 && json.Unmarshal(copy.OutJson, &template) != nil {
-		return nil, errors.New("CLIENT_DELIVERY_TEMPLATE_INVALID")
-	}
-	if len(template) == 0 {
-		var addresses []map[string]any
-		if json.Unmarshal(copy.Addrs, &addresses) != nil || len(addresses) == 0 {
-			return nil, errors.New("CLIENT_PUBLIC_ADDRESS_REQUIRED")
-		}
-		if err := FillOutboundJSONFromDB(db, copy, ""); err != nil {
-			return nil, err
-		}
-	}
-	if copy.Type == "ssh" {
-		keys, err := sshPublicHostKeys(db, copy)
-		if err != nil {
-			return nil, err
-		}
-		if json.Unmarshal(copy.OutJson, &template) != nil {
-			return nil, errors.New("CLIENT_DELIVERY_TEMPLATE_INVALID")
-		}
-		template["host_key"] = keys
-		copy.OutJson, err = json.Marshal(template)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return copy, nil
-}
-
-func fillOutboundJSON(i *model.Inbound, hostname string, legacy bool) error {
-	if fact, ok := clientfacts.Resolve(i.Type); !ok || !fact.JSON {
-		return nil
-	}
-	outJson := make(map[string]interface{})
-	if raw := bytes.TrimSpace(i.OutJson); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+	outJson := make(map[string]any)
+	if raw := bytes.TrimSpace(input.Previous); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 		if err := json.Unmarshal(raw, &outJson); err != nil {
-			return err
+			return nil, err
 		}
 	}
-
-	if i.TlsId > 0 {
-		addTls(&outJson, i.Tls)
+	if input.HasTLS {
+		addTLS(outJson, input.TLS)
 	} else {
 		delete(outJson, "tls")
 	}
-
-	inbound, err := i.MarshalFull()
-	if err != nil {
-		return err
+	var inbound map[string]any
+	if input.Options != nil {
+		if err := json.Unmarshal(input.Options, &inbound); err != nil {
+			return nil, err
+		}
 	}
+	outJson["type"] = input.Type
+	outJson["tag"] = input.Tag
+	outJson["server"] = input.Hostname
+	outJson["server_port"] = inbound["listen_port"]
 
-	outJson["type"] = i.Type
-	outJson["tag"] = i.Tag
-	outJson["server"] = hostname
-	outJson["server_port"] = (*inbound)["listen_port"]
-
-	switch i.Type {
+	switch input.Type {
 	case "http", "socks", "mixed", "anytls":
 	case "ssh":
 		// Password authentication is supplied by the assigned User at delivery.
 	case "naive":
-		naiveOut(&outJson, *inbound)
+		naiveOut(&outJson, inbound)
 	case "snell":
-		snellOut(outJson, *inbound)
+		snellOut(outJson, inbound)
 	case "mieru":
 		for _, key := range []string{"transport", "traffic_pattern", "mtu"} {
-			if value, present := (*inbound)[key]; present {
+			if value, present := inbound[key]; present {
 				outJson[key] = value
 			}
 		}
-		if ports, present := (*inbound)["listen_ports"]; present {
+		if ports, present := inbound["listen_ports"]; present {
 			var normalized []string
 			values, ok := ports.([]any)
 			if !ok {
-				return errors.New("CLIENT_MIERU_PORTS_INVALID")
+				return nil, errors.New("CLIENT_MIERU_PORTS_INVALID")
 			}
 			for _, value := range values {
 				port, ok := value.(string)
 				if !ok {
-					return errors.New("CLIENT_MIERU_PORTS_INVALID")
+					return nil, errors.New("CLIENT_MIERU_PORTS_INVALID")
 				}
 				port = strings.ReplaceAll(port, ":", "-")
 				if !strings.Contains(port, "-") {
@@ -145,7 +84,7 @@ func fillOutboundJSON(i *model.Inbound, hostname string, legacy bool) error {
 		}
 	case "sudoku":
 		for _, key := range []string{"aead_method", "padding_min", "padding_max", "table_type", "enable_pure_downlink", "custom_table", "custom_tables"} {
-			if value, present := (*inbound)[key]; present {
+			if value, present := inbound[key]; present {
 				outJson[key] = value
 			}
 		}
@@ -153,28 +92,28 @@ func fillOutboundJSON(i *model.Inbound, hostname string, legacy bool) error {
 		// Users-owned split key is supplied later by private delivery.
 		delete(outJson, "key")
 		delete(outJson, "master_key")
-		disabled, _ := (*inbound)["disable_http_mask"].(bool)
+		disabled, _ := inbound["disable_http_mask"].(bool)
 		httpMask, _ := outJson["http_mask"].(map[string]any)
 		if httpMask == nil {
 			httpMask = map[string]any{}
 		}
 		httpMask["enabled"] = !disabled
-		if mode, ok := (*inbound)["http_mask_mode"].(string); ok && mode != "" {
+		if mode, ok := inbound["http_mask_mode"].(string); ok && mode != "" {
 			httpMask["mode"] = mode
 		}
-		if path, ok := (*inbound)["path_root"].(string); ok && path != "" {
+		if path, ok := inbound["path_root"].(string); ok && path != "" {
 			httpMask["path_root"] = path
 		}
 		outJson["http_mask"] = httpMask
 	case "trusttunnel":
 		for _, key := range []string{"congestion_controller", "cwnd", "disable_path_mtu_discovery"} {
-			if value, present := (*inbound)[key]; present {
+			if value, present := inbound[key]; present {
 				outJson[key] = value
 			}
 		}
 		// Listener transport is distinct from the outbound destination network.
 		tcp, udp := false, false
-		switch network := (*inbound)["network"].(type) {
+		switch network := inbound["network"].(type) {
 		case string:
 			tcp, udp = network == "tcp", network == "udp"
 		case []any:
@@ -184,37 +123,27 @@ func fillOutboundJSON(i *model.Inbound, hostname string, legacy bool) error {
 		}
 		outJson["quic"] = udp && !tcp
 	case "shadowsocks":
-		shadowsocksOut(&outJson, *inbound)
+		shadowsocksOut(&outJson, inbound)
 	case "shadowtls":
-		shadowTlsOut(&outJson, *inbound)
+		shadowTlsOut(&outJson, inbound)
 	case "hysteria":
-		hysteriaOut(&outJson, *inbound)
+		hysteriaOut(&outJson, inbound)
 	case "hysteria2":
-		hysteria2Out(&outJson, *inbound, legacy)
+		hysteria2Out(&outJson, inbound, input.Legacy)
 	case "tuic":
-		tuicOut(&outJson, *inbound)
+		tuicOut(&outJson, inbound)
 	case "vless":
-		vlessOut(&outJson, *inbound)
+		vlessOut(&outJson, inbound)
 	case "trojan":
-		trojanOut(&outJson, *inbound)
+		trojanOut(&outJson, inbound)
 	case "vmess":
-		vmessOut(&outJson, *inbound)
+		vmessOut(&outJson, inbound)
 	default:
 		for key := range outJson {
 			delete(outJson, key)
 		}
 	}
-
-	i.OutJson, err = json.MarshalIndent(outJson, "", "  ")
-	if err != nil {
-		return err
-	}
-	i.OutJson, err = transportcredentials.Mask("inbounds", i.Id, i.OutJson)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return json.MarshalIndent(outJson, "", "  ")
 }
 
 func snellOut(out map[string]interface{}, inbound map[string]interface{}) {
@@ -243,8 +172,7 @@ func snellOut(out map[string]interface{}, inbound map[string]interface{}) {
 	}
 }
 
-// addTls function
-func addTls(out *map[string]interface{}, tls *model.Tls) {
+func addTLS(out map[string]any, tls *tlschecks.ClientTLS) {
 	if out == nil || tls == nil {
 		return
 	}
@@ -294,7 +222,7 @@ func addTls(out *map[string]interface{}, tls *model.Tls) {
 			}
 			realityConfig["enabled"] = true
 			if shortIDs, ok := reality["short_id"].([]interface{}); ok && len(shortIDs) > 0 {
-				realityConfig["short_id"] = shortIDs[common.RandomInt(len(shortIDs))]
+				realityConfig["short_id"] = tlschecks.RealityShortID(shortIDs)
 			}
 			tlsConfig["reality"] = realityConfig
 		}
@@ -315,7 +243,7 @@ func addTls(out *map[string]interface{}, tls *model.Tls) {
 		delete(echConfig, "dynamic_record_sizing_disabled")
 	}
 
-	(*out)["tls"] = tlsConfig
+	out["tls"] = tlsConfig
 }
 
 func hasPublicKeyPin(tlsConfig map[string]interface{}) bool {

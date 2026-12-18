@@ -5,16 +5,13 @@ import (
 	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
 	"strings"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
 	subcanonical "github.com/AviaryDevs/solovey-host/subscriptions/canonical"
 	"github.com/AviaryDevs/solovey-runtime/config/baseconfig"
+	"github.com/AviaryDevs/solovey-runtime/config/candidate"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 	"github.com/AviaryDevs/solovey-runtime/config/groupcomposition"
 	corerules "github.com/AviaryDevs/solovey-runtime/config/rules"
-	"github.com/AviaryDevs/solovey-ui/internal/entities/groupbindings"
-	entityinbounds "github.com/AviaryDevs/solovey-ui/internal/entities/inbounds"
-	singboxconfig "github.com/AviaryDevs/solovey-ui/internal/singbox/config"
-	"github.com/AviaryDevs/solovey-ui/internal/singbox/validation"
+	"github.com/AviaryDevs/solovey-runtime/core/configcheck"
 )
 
 const defaultJson = `
@@ -55,6 +52,7 @@ type JSONOptions struct {
 	Mux         bool
 	Noises      string
 	Fragment    string
+	Policy      candidate.Policy
 }
 
 func RenderJSON(outbounds []map[string]interface{}, options JSONOptions) (string, error) {
@@ -81,16 +79,16 @@ func RenderJSON(outbounds []map[string]interface{}, options JSONOptions) (string
 	if _, err := corerules.ValidateRuleConditions(result); err != nil {
 		return "", err
 	}
-	if _, err := singboxconfig.ValidateHTTPConfig(result); err != nil {
+	if _, err := compatibility.ValidateHTTPConfig(result, options.Policy.ManagedRuleSet); err != nil {
 		return "", err
 	}
 	if _, err := compatibility.ValidateDNSConfig(result); err != nil {
 		return "", err
 	}
-	if err := diagnostics.FirstError(entityinbounds.TUNDNSFindings(result)); err != nil {
+	if err := diagnostics.FirstError(compatibility.TUNDNSFindings(result)); err != nil {
 		return "", err
 	}
-	if err := validation.ValidateConfigShape(result); err != nil {
+	if err := (configcheck.DryChecker{Policy: options.Policy}).ValidateConfigShape(result); err != nil {
 		return "", err
 	}
 	return string(result), nil
@@ -98,7 +96,7 @@ func RenderJSON(outbounds []map[string]interface{}, options JSONOptions) (string
 
 func jsonRuntimeOutbounds(outbounds []map[string]interface{}) ([]map[string]interface{}, error) {
 	result := make([]map[string]interface{}, 0, len(outbounds))
-	rows := make([]model.Outbound, 0, len(outbounds))
+	rows := make([]groupcomposition.Entity, 0, len(outbounds))
 	native := false
 	for _, outbound := range outbounds {
 		raw, err := json.Marshal(outbound)
@@ -107,12 +105,12 @@ func jsonRuntimeOutbounds(outbounds []map[string]interface{}) ([]map[string]inte
 		}
 		kind := asString(outbound["type"])
 		native = native || groupcomposition.IsGroup(kind)
-		rows = append(rows, model.Outbound{Type: kind, Tag: asString(outbound["tag"]), Options: raw})
+		rows = append(rows, groupcomposition.Entity{Type: kind, Tag: asString(outbound["tag"]), Options: raw})
 	}
 	var groups groupcomposition.OutboundIndex
 	if native {
 		var err error
-		groups, err = groupbindings.BuildOutbounds(rows)
+		groups, err = groupcomposition.BuildOutbounds(rows)
 		if err != nil {
 			return nil, err
 		}

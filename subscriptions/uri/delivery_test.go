@@ -2,14 +2,39 @@ package uri
 
 import (
 	"encoding/json"
-	shareduri "github.com/AviaryDevs/solovey-runtime/subscriptions/uri"
+	"github.com/AviaryDevs/solovey-host/subscriptions/clientfacts"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/AviaryDevs/solovey-backend/storage/model"
 )
+
+type deliveryFixture struct {
+	Type, Tag               string
+	Options, OutJson, Addrs json.RawMessage
+}
+
+func renderDeliveryFixture(config json.RawMessage, fixture *deliveryFixture, host string) ([]string, error) {
+	fields := map[string]any{}
+	if len(fixture.Options) > 0 {
+		if err := json.Unmarshal(fixture.Options, &fields); err != nil {
+			return nil, err
+		}
+	}
+	fields["out_json"] = fixture.OutJson
+	return GenerateForDelivery(config, Delivery{Type: fixture.Type, Tag: fixture.Tag, Hostname: host,
+		CredentialID: "0", Inbound: fields, Addresses: fixture.Addrs})
+}
+
+func fixtureURITypes() []string {
+	var types []string
+	for _, fact := range clientfacts.Facts() {
+		if fact.URI {
+			types = append(types, fact.Type)
+		}
+	}
+	return types
+}
 
 func TestLinkGeneratorTUICIncludesUDPRelayMode(t *testing.T) {
 	link := generateTUICLinkForTest(t, `{"udp_relay_mode":"native"}`)
@@ -25,7 +50,7 @@ func TestLinkGeneratorTUICIncludesUDPRelayMode(t *testing.T) {
 
 func TestLinkGeneratorTUICRoundTripPreservesUDPRelayMode(t *testing.T) {
 	link := generateTUICLinkForTest(t, `{"udp_relay_mode":"quic"}`)
-	outbound, _, err := shareduri.Parse(link, 0)
+	outbound, _, err := Parse(link, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,16 +93,16 @@ func TestLinkGeneratorRejectsMalformedAddrs(t *testing.T) {
 		"tuic": {"uuid":"11111111-1111-4111-8111-111111111111","password":"secret"},
 		"anytls": {"password":"secret"}
 	}`)
-	for _, typ := range SupportedInboundTypes {
+	for _, typ := range fixtureURITypes() {
 		t.Run(typ, func(t *testing.T) {
-			inbound := &model.Inbound{
+			inbound := &deliveryFixture{
 				Type:    typ,
 				Tag:     "t",
 				Addrs:   malformedAddrs,
 				OutJson: json.RawMessage(`{}`),
 				Options: json.RawMessage(`{"listen_port":443,"method":"aes-128-gcm"}`),
 			}
-			if _, err := Generate(clientConfig, inbound, "example.com"); err == nil {
+			if _, err := renderDeliveryFixture(clientConfig, inbound, "example.com"); err == nil {
 				t.Fatal("malformed address was accepted")
 			}
 		})
@@ -92,7 +117,7 @@ func TestLinkGeneratorRejectsMissingCredentials(t *testing.T) {
 		`{}`,
 		`[{"server":"naive.example.com","server_port":443,"remark":"-node"}]`,
 	)
-	if _, err := Generate(json.RawMessage(`{"naive":{}}`), inbound, "fallback.example.com"); err == nil {
+	if _, err := renderDeliveryFixture(json.RawMessage(`{"naive":{}}`), inbound, "fallback.example.com"); err == nil {
 		t.Fatal("link generator accepted missing Naive credentials")
 	}
 }
@@ -114,7 +139,7 @@ func TestLinkGeneratorProducesParseableLinksForEverySupportedType(t *testing.T) 
 		"sudoku":{"keys":{"0":"synthetic-split"}},
 		"vmess":{"uuid":"11111111-1111-4111-8111-111111111111"}
 	}`)
-	for _, inboundType := range SupportedInboundTypes {
+	for _, inboundType := range fixtureURITypes() {
 		t.Run(inboundType, func(t *testing.T) {
 			inbound := roundTripInbound(
 				inboundType,
@@ -126,7 +151,7 @@ func TestLinkGeneratorProducesParseableLinksForEverySupportedType(t *testing.T) 
 			if inboundType == "mieru" {
 				inbound.Options = json.RawMessage(`{"listen_port":443,"transport":"TCP"}`)
 			}
-			links, err := Generate(clientConfig, inbound, "fallback.example.com")
+			links, err := renderDeliveryFixture(clientConfig, inbound, "fallback.example.com")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -150,7 +175,7 @@ func TestLinkGeneratorRoundTripCommonProtocols(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		inbound  *model.Inbound
+		inbound  *deliveryFixture
 		expected map[string]interface{}
 	}{
 		{
@@ -303,7 +328,7 @@ func TestLinkGeneratorRoundTripCommonProtocols(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			links, err := Generate(clientConfig, tt.inbound, "fallback.example.com")
+			links, err := renderDeliveryFixture(clientConfig, tt.inbound, "fallback.example.com")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -315,7 +340,7 @@ func TestLinkGeneratorRoundTripCommonProtocols(t *testing.T) {
 				t.Fatalf("expected one generated link, got %d: %#v", len(links), links)
 			}
 
-			outbound, tag, err := shareduri.Parse(links[0], 0)
+			outbound, tag, err := Parse(links[0], 0)
 			if err != nil {
 				t.Fatalf("round-trip parse failed for %s: %v", links[0], err)
 			}
@@ -342,7 +367,7 @@ func TestLinkGeneratorDeterministicMultiAddressOrder(t *testing.T) {
 		]`,
 	)
 
-	first, err := Generate(clientConfig, inbound, "fallback.example.com")
+	first, err := renderDeliveryFixture(clientConfig, inbound, "fallback.example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +375,7 @@ func TestLinkGeneratorDeterministicMultiAddressOrder(t *testing.T) {
 		t.Fatalf("expected two generated links, got %d: %#v", len(first), first)
 	}
 	for i := 0; i < 5; i++ {
-		next, err := Generate(clientConfig, inbound, "fallback.example.com")
+		next, err := renderDeliveryFixture(clientConfig, inbound, "fallback.example.com")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -361,7 +386,7 @@ func TestLinkGeneratorDeterministicMultiAddressOrder(t *testing.T) {
 
 	wantTags := []string{"trojan-in-first", "trojan-in-second"}
 	for i, link := range first {
-		_, tag, err := shareduri.Parse(link, 0)
+		_, tag, err := Parse(link, 0)
 		if err != nil {
 			t.Fatalf("generated link %d is not parseable: %v", i, err)
 		}
@@ -379,7 +404,7 @@ func TestLinkGeneratorBracketsIPv6Address(t *testing.T) {
 		`{}`,
 		`[{"server":"2001:db8::1","server_port":443,"remark":"-v6"}]`,
 	)
-	links, err := Generate(json.RawMessage(`{"trojan":{"password":"secret"}}`), inbound, "fallback.example.com")
+	links, err := renderDeliveryFixture(json.RawMessage(`{"trojan":{"password":"secret"}}`), inbound, "fallback.example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,13 +422,13 @@ func TestEmptyAddressesUseConfiguredFallback(t *testing.T) {
 		if err := ValidateAddresses(raw); err != nil {
 			t.Fatalf("ValidateAddresses(%q): %v", raw, err)
 		}
-		inbound := &model.Inbound{
+		inbound := &deliveryFixture{
 			Type:    "trojan",
 			Tag:     "fallback",
 			Addrs:   raw,
 			Options: json.RawMessage(`{"listen_port":443}`),
 		}
-		links, err := Generate(json.RawMessage(`{"trojan":{"password":"secret"}}`), inbound, "fallback.example.com")
+		links, err := renderDeliveryFixture(json.RawMessage(`{"trojan":{"password":"secret"}}`), inbound, "fallback.example.com")
 		if err != nil {
 			t.Fatalf("Generate with addresses %q: %v", raw, err)
 		}
@@ -431,8 +456,8 @@ func assertOutboundFields(t *testing.T, outbound map[string]interface{}, expecte
 	}
 }
 
-func roundTripInbound(typ, tag, options, outJSON, addrs string) *model.Inbound {
-	return &model.Inbound{
+func roundTripInbound(typ, tag, options, outJSON, addrs string) *deliveryFixture {
+	return &deliveryFixture{
 		Type:    typ,
 		Tag:     tag,
 		Addrs:   json.RawMessage(addrs),
@@ -470,7 +495,7 @@ func generateTUICLinkForTest(t *testing.T, outJSON string) string {
 			"password": "secret"
 		}
 	}`)
-	inbound := &model.Inbound{
+	inbound := &deliveryFixture{
 		Type:    "tuic",
 		Tag:     "tuic-test",
 		Addrs:   json.RawMessage(`[]`),
@@ -481,7 +506,7 @@ func generateTUICLinkForTest(t *testing.T, outJSON string) string {
 		}`),
 	}
 
-	links, err := Generate(clientConfig, inbound, "example.com")
+	links, err := renderDeliveryFixture(clientConfig, inbound, "example.com")
 	if err != nil {
 		t.Fatal(err)
 	}

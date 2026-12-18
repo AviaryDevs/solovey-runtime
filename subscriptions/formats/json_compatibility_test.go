@@ -3,6 +3,7 @@ package formats
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/AviaryDevs/solovey-runtime/config/candidate"
 	"strings"
 	"testing"
 )
@@ -10,28 +11,28 @@ import (
 func TestJSONExtensionPrivateTLSMaterialPreservesSourceAndRetry(t *testing.T) {
 	for _, source := range [][]byte{[]byte(`{"certificate_providers":[{"type":"acme","tag":"private","account_key":"private-canary"}]}`), []byte(`{"inbounds":[{"type":"trojan","tls":{"enabled":true,"key_path":"private-canary"}}]}`)} {
 		for _, historical := range []bool{false, true} {
-			prepared, err := prepareJSONExtension(source, historical)
+			prepared, err := prepareJSONExtension(source, historical, candidate.Policy{})
 			if err == nil || !bytes.Equal(prepared.Candidate, source) || !strings.Contains(err.Error(), "TLS_PRIVATE_EXPORT_REQUIRED") || strings.Contains(err.Error(), "canary") {
 				t.Fatal("private template bypassed the shared TLS policy or lost its preimage")
 			}
 		}
 	}
-	if _, err := CanonicalJSONExtension([]byte(`{"custom":{"enabled":false,"empty":""}}`)); err != nil {
+	if _, err := canonicalTestJSONExtension([]byte(`{"custom":{"enabled":false,"empty":""}}`)); err != nil {
 		t.Fatal("safe corrected public template cannot be retried")
 	}
 }
 
 func TestJSONExtensionUpgradePreservesCustomPolicyAndResolver(t *testing.T) {
 	source := []byte(`{"dns":{"servers":[{"type":"udp","tag":"dns","server":"127.0.0.1"}]},"default_domain_resolver":{"server":"dns","disable_cache":false,"rewrite_ttl":0},"rule_set":[{"tag":"geosite-private","type":"remote","url":"https://operator.example/custom.srs","download_detour":"direct","update_interval":"2h"},{"tag":"custom","type":"inline","rules":[{"domain":"custom.example"}]}],"rules":[{"rule_set":"custom","action":"reject"}],"custom":{"blank":"","false":false}}`)
-	prepared, err := PrepareJSONExtensionUpgrade(source)
+	prepared, err := prepareTestJSONExtensionUpgrade(source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := PrepareJSONExtensionUpgrade(prepared.Candidate)
+	second, err := prepareTestJSONExtensionUpgrade(prepared.Candidate)
 	if err != nil || !bytes.Equal(second.Candidate, prepared.Candidate) {
 		t.Fatal("template migration is not idempotent")
 	}
-	if _, err := CanonicalJSONExtension(prepared.Candidate); err != nil {
+	if _, err := canonicalTestJSONExtension(prepared.Candidate); err != nil {
 		t.Fatal(err)
 	}
 	generated, err := RenderJSON([]map[string]interface{}{{"type": "direct", "tag": "direct"}, {"type": "selector", "tag": "proxy", "outbounds": []string{"direct"}}}, JSONOptions{Extension: string(prepared.Candidate), DirectRules: true})
@@ -66,12 +67,12 @@ func TestJSONExtensionUpgradePreservesCustomPolicyAndResolver(t *testing.T) {
 
 func TestJSONExtensionManualPreservesSourceAndRetry(t *testing.T) {
 	source := []byte(`{"default_domain_resolver":{"server":"missing","disable_cache":false}}`)
-	prepared, err := PrepareJSONExtensionUpgrade(source)
+	prepared, err := prepareTestJSONExtensionUpgrade(source)
 	if err == nil || !bytes.Equal(prepared.Candidate, source) || !strings.Contains(err.Error(), "subJsonExt.route.default_domain_resolver") {
 		t.Fatal("missing resolver was invented or source lost")
 	}
 	corrected := []byte(`{"dns":{"servers":[{"type":"udp","tag":"dns","server":"127.0.0.1"}]},"default_domain_resolver":{"server":"dns","disable_cache":false}}`)
-	if _, err := CanonicalJSONExtension(corrected); err != nil {
+	if _, err := canonicalTestJSONExtension(corrected); err != nil {
 		t.Fatal("corrected retry failed")
 	}
 }
@@ -85,4 +86,12 @@ func TestJSONDirectTemplateMergePreservesMultiTagDefinitions(t *testing.T) {
 	if merged[0].(map[string]interface{})["url"] != "https://operator.example/{tag}.srs" {
 		t.Fatal("operator URL was overwritten")
 	}
+}
+
+func prepareTestJSONExtensionUpgrade(source []byte) (JSONExtensionCompatibility, error) {
+	return PrepareJSONExtensionUpgrade(source, candidate.Policy{})
+}
+
+func canonicalTestJSONExtension(source []byte) (JSONExtensionCompatibility, error) {
+	return CanonicalJSONExtension(source, candidate.Policy{})
 }

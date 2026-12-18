@@ -1,4 +1,4 @@
-package singboxconfig
+package rulesetassets
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ func TestGeositeDomainTypeCheckedBeforeNarrowing(t *testing.T) {
 		if _, err := parseV2RayDomain(geositeDomainTypeFixture(typ)); err == nil {
 			t.Fatalf("unsupported/overflow enum %d accepted", typ)
 		}
-		if _, err := compileGeositeRuSmartDirect(geositeCategoryFixture(geositeDomainTypeFixture(typ))); err == nil {
+		if _, err := CompileGeosite(geositeCategoryFixture(geositeDomainTypeFixture(typ)), "fixture"); err == nil {
 			t.Fatalf("RU-smart conversion accepted enum %d", typ)
 		}
 	}
@@ -34,7 +34,7 @@ func TestGeositeDomainTypeCheckedBeforeNarrowing(t *testing.T) {
 
 func TestGeositeSupportedTypesRetainRuleSetMatchers(t *testing.T) {
 	for typ := uint64(0); typ <= 3; typ++ {
-		compiled, err := compileGeositeRuSmartDirect(geositeCategoryFixture(geositeDomainTypeFixture(typ)))
+		compiled, err := CompileGeosite(geositeCategoryFixture(geositeDomainTypeFixture(typ)), "fixture")
 		if err != nil {
 			t.Fatalf("supported type %d conversion: %v", typ, err)
 		}
@@ -65,7 +65,7 @@ func geositeDomainTypeFixture(typ uint64) []byte {
 
 func geositeCategoryFixture(domain []byte) []byte {
 	site := protowire.AppendTag(nil, 1, protowire.BytesType)
-	site = protowire.AppendString(site, managedRuSmartCategory)
+	site = protowire.AppendString(site, "fixture")
 	site = protowire.AppendTag(site, 2, protowire.BytesType)
 	site = protowire.AppendBytes(site, domain)
 	list := protowire.AppendTag(nil, 1, protowire.BytesType)

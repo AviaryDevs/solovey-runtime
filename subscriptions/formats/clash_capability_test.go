@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestR5ClashAnyTLSUsesSharedTLSAndExplicitUDPPolicy(t *testing.T) {
+func TestClashAnyTLSUsesSharedTLSAndExplicitUDPPolicy(t *testing.T) {
 	for _, policy := range []ClashUDPPolicy{ClashUDPDefault, ClashUDPEnabled, ClashUDPDisabled} {
 		source := map[string]any{"type": "anytls", "tag": "fixture", "server": "example.com", "server_port": 443, "password": "synthetic-fixture", "tls": map[string]any{"enabled": true, "server_name": "sni.example.com"}}
 		rendered := wave4ClashConfig(t, []map[string]any{source}, DefaultClashConfig, policy)
@@ -23,7 +23,7 @@ func TestR5ClashAnyTLSUsesSharedTLSAndExplicitUDPPolicy(t *testing.T) {
 	}
 }
 
-func TestR5ClashUnknownCriticalProtocolFailsVisibly(t *testing.T) {
+func TestClashUnknownCriticalProtocolFailsVisibly(t *testing.T) {
 	_, err := RenderClash([]map[string]any{{"type": "unreviewed-protocol", "tag": "fixture", "server": "example.com", "server_port": 443, "password": "must-not-appear"}}, DefaultClashConfig)
 	if err == nil {
 		t.Fatal("unknown endpoint silently disappeared from the target profile")

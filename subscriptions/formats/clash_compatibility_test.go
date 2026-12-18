@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/AviaryDevs/solovey-ui/internal/entities/inbounds/clientfacts"
+	"github.com/AviaryDevs/solovey-host/subscriptions/clientfacts"
 	"gopkg.in/yaml.v3"
 )
 
-func TestClashWave4RejectsAbsentOutboundObject(t *testing.T) {
+func TestClashRejectsAbsentOutboundObject(t *testing.T) {
 	if output, err := RenderClash([]map[string]any{nil}, DefaultClashConfig); err == nil || output != "" {
 		t.Fatal("malformed outbound was exported")
 	}
@@ -29,7 +29,7 @@ func wave4ClashConfig(t *testing.T, outbounds []map[string]any, template string,
 	return parsed
 }
 
-func TestClashWave4ECHKeepsFullPublicContent(t *testing.T) {
+func TestClashECHKeepsFullPublicContent(t *testing.T) {
 	for _, value := range []any{nil, "AAX+DQABAA==", []string{"AAX+DQABAA=="}, []any{"-----BEGIN ECH CONFIGS-----", "AAX+DQABAA==", "-----END ECH CONFIGS-----"}, "-----BEGIN ECH CONFIGS-----\nAAX+DQABAA==\n-----END ECH CONFIGS-----"} {
 		outbound := map[string]any{"type": "trojan", "tag": "node", "server": "[2001:db8::1]", "server_port": 443, "password": "fixture", "tls": map[string]any{"enabled": true, "ech": map[string]any{"enabled": true, "config": value}}}
 		parsed := wave4ClashConfig(t, []map[string]any{outbound}, DefaultClashConfig, ClashUDPDefault)
@@ -79,7 +79,7 @@ func TestClashWave4ECHKeepsFullPublicContent(t *testing.T) {
 	}
 }
 
-func TestClashWave4UDPPoliciesUsePortableProtocolFacts(t *testing.T) {
+func TestClashUDPPoliciesUsePortableProtocolFacts(t *testing.T) {
 	for _, policy := range []ClashUDPPolicy{ClashUDPDefault, ClashUDPEnabled, ClashUDPDisabled} {
 		for _, tc := range []struct {
 			protocol string
@@ -133,7 +133,7 @@ func TestClashWave4UDPPoliciesUsePortableProtocolFacts(t *testing.T) {
 	}
 }
 
-func TestClashWave4CollisionsPreserveNodesAndGroupReferences(t *testing.T) {
+func TestClashCollisionsPreserveNodesAndGroupReferences(t *testing.T) {
 	input := []map[string]any{{"type": "trojan", "tag": "node", "server": "a.example", "server_port": 443, "password": "a"}, {"type": "trojan", "tag": "node", "server": "b.example", "server_port": 443, "password": "b"}, {"type": "trojan", "tag": "node-2", "server": "c.example", "server_port": 443, "password": "c"}, {"type": "trojan", "tag": "Proxy", "server": "d.example", "server_port": 443, "password": "d"}, {"type": "selector", "tag": "node", "outbounds": []string{"node", "node-2", "Proxy"}}}
 	template := DefaultClashConfig + "\nproxies:\n  - name: Existing\n    type: http\n    server: fixture.example\n    port: 8080\nproxy-groups:\n  - name: node-3\n    type: select\n    proxies: [Existing]\n"
 	before, _ := json.Marshal(input)

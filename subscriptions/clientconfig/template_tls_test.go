@@ -1,14 +1,14 @@
-package entityinbounds
+package clientconfig
 
 import (
 	"encoding/json"
 	"testing"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
+	"github.com/AviaryDevs/solovey-runtime/config/tlschecks"
 )
 
 func TestAddTLSInitializesMissingClientRealityAndECH(t *testing.T) {
-	tls := &model.Tls{
+	tls := &tlschecks.ClientTLS{
 		Server: json.RawMessage(`{
 			"enabled": true,
 			"reality": {"enabled": true, "short_id": ["only-id"]},
@@ -18,7 +18,7 @@ func TestAddTLSInitializesMissingClientRealityAndECH(t *testing.T) {
 	}
 	out := map[string]interface{}{}
 
-	addTls(&out, tls)
+	addTLS(out, tls)
 
 	tlsConfig, ok := out["tls"].(map[string]interface{})
 	if !ok {
@@ -50,7 +50,7 @@ func TestAddTLSHandlesMalformedOptionalBlocksWithoutPanic(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			out := map[string]interface{}{}
-			addTls(&out, &model.Tls{Server: json.RawMessage(test.server), Client: json.RawMessage(test.client)})
+			addTLS(out, &tlschecks.ClientTLS{Server: json.RawMessage(test.server), Client: json.RawMessage(test.client)})
 			if _, ok := out["tls"].(map[string]interface{}); !ok {
 				t.Fatalf("TLS config was not produced: %#v", out)
 			}

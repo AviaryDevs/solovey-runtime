@@ -5,34 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
-	shareduri "github.com/AviaryDevs/solovey-runtime/subscriptions/uri"
+	"github.com/AviaryDevs/solovey-runtime/config/tlschecks"
 	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
-	clientfacts "github.com/AviaryDevs/solovey-ui/internal/entities/inbounds/clientfacts"
-	"github.com/AviaryDevs/solovey-ui/util/common"
 )
 
-// SupportedInboundTypes is the portable URI schema, independent of this
-// server's build. Delivery selection uses EligibleInboundTypes instead.
-var SupportedInboundTypes = clientfacts.URITypes(false)
+type Delivery struct {
+	Type, Tag, Hostname, CredentialID string
+	Inbound                           map[string]any
+	Addresses                         json.RawMessage
+	HasTLS                            bool
+	TLS                               *tlschecks.ClientTLS
+}
 
-func EligibleInboundTypes() []string { return clientfacts.URITypes(true) }
-
-func Generate(clientConfig json.RawMessage, i *model.Inbound, hostname string) ([]string, error) {
-	if i == nil {
-		return nil, errors.New("subscription inbound is required")
-	}
-	inbound, err := i.MarshalFull()
-	if err != nil {
-		return nil, fmt.Errorf("encode subscription inbound: %w", err)
-	}
+// GenerateForDelivery projects the supplied client credentials and addresses
+// to validated URIs. It does not read credentials or authorize their delivery.
+func GenerateForDelivery(clientConfig json.RawMessage, input Delivery) ([]string, error) {
 	var tls map[string]interface{}
-	if i.TlsId > 0 {
-		tls, err = prepareTls(i.Tls)
+	if input.HasTLS {
+		var err error
+		tls, err = prepareTLS(input.TLS)
 		if err != nil {
 			return nil, err
 		}
@@ -45,24 +39,27 @@ func Generate(clientConfig json.RawMessage, i *model.Inbound, hostname string) (
 	if err != nil {
 		return nil, err
 	}
-	Addrs, err := decodeAddresses(i.Addrs)
+	Addrs, err := decodeAddresses(input.Addresses)
 	if err != nil {
 		return nil, err
 	}
 	if len(Addrs) == 0 {
 		Addrs = append(Addrs, map[string]interface{}{
-			"server":      hostname,
-			"server_port": (*inbound)["listen_port"],
-			"remark":      i.Tag,
+			"server":      input.Hostname,
+			"server_port": input.Inbound["listen_port"],
+			"remark":      input.Tag,
 		})
-		if i.TlsId > 0 {
+		if input.HasTLS {
 			Addrs[0]["tls"] = tls
 		}
 	} else {
 		for index, addr := range Addrs {
+			if addr == nil {
+				continue // Reject in address order below, as for any missing server.
+			}
 			addrRemark, _ := addr["remark"].(string)
-			Addrs[index]["remark"] = i.Tag + addrRemark
-			if i.TlsId > 0 {
+			Addrs[index]["remark"] = input.Tag + addrRemark
+			if input.HasTLS {
 				newTls := map[string]interface{}{}
 				for k, v := range tls {
 					newTls[k] = v
@@ -81,7 +78,7 @@ func Generate(clientConfig json.RawMessage, i *model.Inbound, hostname string) (
 		return nil, err
 	}
 	if publicRemark != "" {
-		original, _ := decodeAddresses(i.Addrs)
+		original, _ := decodeAddresses(input.Addresses)
 		for index, address := range Addrs {
 			suffix := ""
 			if index < len(original) {
@@ -92,24 +89,24 @@ func Generate(clientConfig json.RawMessage, i *model.Inbound, hostname string) (
 		}
 	}
 	var sudokuKey string
-	if i.Type == "sudoku" {
+	if input.Type == "sudoku" {
 		keys, _ := userConfig["sudoku"]["keys"].(map[string]any)
-		sudokuKey, _ = keys[strconv.FormatUint(uint64(i.Id), 10)].(string)
+		sudokuKey, _ = keys[input.CredentialID].(string)
 	}
-	links, err := shareduri.RenderClientLinks(i.Type, userConfig, *inbound, Addrs, sudokuKey)
+	links, err := RenderClientLinks(input.Type, userConfig, input.Inbound, Addrs, sudokuKey)
 	if err != nil {
 		return nil, err
 	}
 	if len(links) == 0 {
-		return nil, fmt.Errorf("subscription inbound %q produced no links", i.Tag)
+		return nil, fmt.Errorf("subscription inbound %q produced no links", input.Tag)
 	}
-	links, err = shareduri.UniqueLinkNames(links)
+	links, err = UniqueLinkNames(links)
 	if err != nil {
 		return nil, err
 	}
 	for index, link := range links {
-		if err := shareduri.ValidateGeneratedLink(link); err != nil {
-			return nil, fmt.Errorf("validate generated subscription link %d for inbound %q: %w", index+1, i.Tag, err)
+		if err := ValidateGeneratedLink(link); err != nil {
+			return nil, fmt.Errorf("validate generated subscription link %d for inbound %q: %w", index+1, input.Tag, err)
 		}
 	}
 	return links, nil
@@ -157,7 +154,7 @@ func decodeAddresses(raw json.RawMessage) ([]map[string]interface{}, error) {
 	return addresses, nil
 }
 
-func prepareTls(t *model.Tls) (map[string]interface{}, error) {
+func prepareTLS(t *tlschecks.ClientTLS) (map[string]interface{}, error) {
 	if t == nil {
 		return nil, errors.New("subscription TLS configuration is unavailable")
 	}
@@ -183,7 +180,7 @@ func prepareTls(t *model.Tls) (map[string]interface{}, error) {
 			}
 			clientReality["enabled"] = reality["enabled"]
 			if shortIDs, hasSIds := reality["short_id"].([]interface{}); hasSIds && len(shortIDs) > 0 {
-				clientReality["short_id"] = shortIDs[common.RandomInt(len(shortIDs))]
+				clientReality["short_id"] = tlschecks.RealityShortID(shortIDs)
 			}
 			oTls["reality"] = clientReality
 		}

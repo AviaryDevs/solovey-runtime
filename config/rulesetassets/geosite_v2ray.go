@@ -1,9 +1,9 @@
-package singboxconfig
+package rulesetassets
 
 import (
 	"strings"
 
-	"github.com/AviaryDevs/solovey-ui/util/common"
+	"fmt"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -44,7 +44,7 @@ func readV2RayGeositeCategory(data []byte, category string) ([]v2rayDomain, erro
 			return domains, nil
 		}
 	}
-	return nil, common.NewError("geosite category ", category, " not found")
+	return nil, fmt.Errorf("geosite category  %s  not found", category)
 }
 
 func parseV2RayGeoSite(data []byte) (string, []v2rayDomain, error) {
@@ -93,7 +93,7 @@ func parseV2RayDomain(data []byte) (v2rayDomain, error) {
 				return v2rayDomain{}, protowire.ParseError(n)
 			}
 			if typ > uint64(v2rayDomainTypeFull) {
-				return v2rayDomain{}, common.NewError("unsupported geosite domain type")
+				return v2rayDomain{}, fmt.Errorf("unsupported geosite domain type")
 			}
 			domain.Type = int32(typ)
 		case 2:

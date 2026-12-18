@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
+	"github.com/AviaryDevs/solovey-runtime/core/configcheck"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
 	"github.com/AviaryDevs/solovey-runtime/subscriptions/parser"
-	"github.com/AviaryDevs/solovey-ui/internal/singbox/validation"
 )
 
 func TestEndpointIRNativeGroupsUseCanonicalMembersInClientJSON(t *testing.T) {
@@ -54,7 +54,7 @@ func TestEndpointIRNativeGroupsUseCanonicalMembersInClientJSON(t *testing.T) {
 			if strings.Count(body, "private-group-fixture") != 1 || strings.Contains(body, `"type": "core-failover"`) {
 				t.Fatal("client group duplicated credentials or retained a Panel-only type")
 			}
-			if err := validation.ValidateConfig([]byte(body)); err != nil {
+			if err := (configcheck.DryChecker{}).ValidateConfig([]byte(body)); err != nil {
 				t.Fatal("selected native parser rejected group JSON", err)
 			}
 			parsed, err := (parser.SourceParser{}).ParseSingBoxOutbounds(body)

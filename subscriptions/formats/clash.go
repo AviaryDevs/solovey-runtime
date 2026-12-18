@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
+	clientfacts "github.com/AviaryDevs/solovey-host/subscriptions/clientfacts"
 	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
-	clientfacts "github.com/AviaryDevs/solovey-ui/internal/entities/inbounds/clientfacts"
 
+	"github.com/AviaryDevs/solovey-runtime/config/tlschecks"
 	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
-	entitytls "github.com/AviaryDevs/solovey-ui/internal/entities/tls"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -234,7 +234,7 @@ func RenderClash(outbounds []map[string]interface{}, basicConfig string, policie
 		if err != nil {
 			return "", err
 		}
-		if err := diagnostics.FirstError(entitytls.PublicExportFindings(rawOutbound)); err != nil {
+		if err := diagnostics.FirstError(tlschecks.PublicExportFindings(rawOutbound)); err != nil {
 			return "", err
 		}
 

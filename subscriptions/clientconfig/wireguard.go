@@ -1,4 +1,4 @@
-package endpoints
+package clientconfig
 
 import (
 	"crypto/ecdh"
@@ -10,9 +10,6 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
-
-	"github.com/AviaryDevs/solovey-backend/storage/model"
-	"gorm.io/gorm"
 )
 
 var ErrPeerConfigUnavailable = errors.New("endpoint_peer_config_unavailable")
@@ -22,33 +19,8 @@ type PeerConfig struct {
 	Config string `json:"config"`
 }
 
-// PeerConfigs is an explicit private delivery operation over one canonical row.
-// It also works for preserved desired state: export does not activate a runtime.
-func PeerConfigs(db *gorm.DB, id uint, host string) ([]PeerConfig, error) {
-	if db == nil || id == 0 || !peerConfigHost(host) {
-		return nil, ErrPeerConfigUnavailable
-	}
-	var result []PeerConfig
-	err := db.Transaction(func(tx *gorm.DB) error {
-		var endpoint model.Endpoint
-		if tx.First(&endpoint, id).Error != nil || endpoint.Type != "wireguard" || len(endpoint.Options)+len(endpoint.Ext) > 1<<20 {
-			return ErrPeerConfigUnavailable
-		}
-		raw, err := marshalEndpointCredentials(tx, endpoint, "endpoint-peer-config")
-		if err != nil {
-			return ErrPeerConfigUnavailable
-		}
-		defer clear(raw)
-		result, err = renderPeerConfigs(raw, endpoint.Ext, host)
-		return err
-	})
-	if err != nil {
-		return nil, ErrPeerConfigUnavailable
-	}
-	return result, nil
-}
-
-func peerConfigHost(host string) bool {
+// ValidPeerHost checks a hostname or unscoped address for a WireGuard config.
+func ValidPeerHost(host string) bool {
 	if host == "" || len(host) > 253 {
 		return false
 	}
@@ -81,7 +53,12 @@ func peerConfigPublicKey(encoded string) (string, error) {
 	return base64.StdEncoding.EncodeToString(private.PublicKey().Bytes()), nil
 }
 
-func renderPeerConfigs(raw, extension []byte, host string) ([]PeerConfig, error) {
+// RenderPeerConfigs uses only the keys supplied by an authorized caller.
+// Peers without supplied private keys are never included in the result.
+func RenderPeerConfigs(raw, extension []byte, host string) ([]PeerConfig, error) {
+	if !ValidPeerHost(host) {
+		return nil, ErrPeerConfigUnavailable
+	}
 	var options struct {
 		PrivateKey string                     `json:"private_key"`
 		ListenPort uint16                     `json:"listen_port"`

@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	subcanonical "github.com/AviaryDevs/solovey-host/subscriptions/canonical"
+	"github.com/AviaryDevs/solovey-runtime/core/configcheck"
 	"github.com/AviaryDevs/solovey-runtime/core/registry"
-	"github.com/AviaryDevs/solovey-ui/internal/singbox/validation"
 )
 
 func TestJsonServiceAddFragmentToSupportedOutbounds(t *testing.T) {
@@ -291,7 +291,7 @@ func TestJSONRuntimeOutboundsStripsSubscriptionMetadataFromGroups(t *testing.T) 
 			t.Fatal(err)
 		}
 		check(t, config.Outbounds)
-		if err := validation.ValidateConfig([]byte(rendered)); err != nil {
+		if err := (configcheck.DryChecker{}).ValidateConfig([]byte(rendered)); err != nil {
 			t.Fatal(err)
 		}
 	})

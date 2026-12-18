@@ -12,7 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestClashWave4WSAndECHRoundTripUsesOfficialOptions(t *testing.T) {
+func TestClashWSAndECHRoundTripUsesOfficialOptions(t *testing.T) {
 	outbound := map[string]any{"type": "vless", "tag": "node", "server": "2001:db8::1", "server_port": 443, "uuid": "11111111-1111-4111-8111-111111111111", "transport": map[string]any{"type": "ws", "path": "/雪?token=a%26b", "max_early_data": 2048, "early_data_header_name": "X-Custom"}, "tls": map[string]any{"enabled": true, "ech": map[string]any{"enabled": true, "config": []string{"-----BEGIN ECH CONFIGS-----", "AAX+DQABAA==", "-----END ECH CONFIGS-----"}}}}
 	rendered, err := RenderClash([]map[string]any{outbound}, DefaultClashConfig)
 	if err != nil {
@@ -41,7 +41,7 @@ func TestClashWave4WSAndECHRoundTripUsesOfficialOptions(t *testing.T) {
 	}
 }
 
-func TestClashWave4PortHoppingRoundTripAndUnsupportedShapes(t *testing.T) {
+func TestClashPortHoppingRoundTripAndUnsupportedShapes(t *testing.T) {
 	outbound := map[string]any{"type": "hysteria2", "tag": "node", "server": "example.com", "server_port": 443, "password": "fixture", "server_ports": []string{"443:443", "8443:8445", "65535:"}, "hop_interval": "30s"}
 	rendered, err := RenderClash([]map[string]any{outbound}, DefaultClashConfig)
 	if err != nil {

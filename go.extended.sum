@@ -23,6 +23,8 @@ github.com/AviaryDevs/solovey-platform v0.2.0 h1:UmSSqK9M3fa0zJCRxHUfiQ7+5k9gcN5
 github.com/AviaryDevs/solovey-platform v0.2.0/go.mod h1:aeNnqOzdqmy5+JhZ7UxM54m9QYQi2S7uk4WHgHAs8HA=
 github.com/AviaryDevs/solovey-platform v0.3.15 h1:wWHqOxtiM73qzFro4x9+oRgeyhPo1QBOkEpA/Au+mvo=
 github.com/AviaryDevs/solovey-platform v0.3.15/go.mod h1:jCV82DvZEEIsgNS42c4TEZoAhskWdl+eMs7nJ1idGpw=
+github.com/AviaryDevs/solovey-platform v0.3.16 h1:CCkSNsGEKaIjZnbbFHM7sIQVOnrSqH+7ppdY/OTMRq4=
+github.com/AviaryDevs/solovey-platform v0.3.16/go.mod h1:jCV82DvZEEIsgNS42c4TEZoAhskWdl+eMs7nJ1idGpw=
 github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03qcyfWMU=
 github.com/OneOfOne/xxhash v1.2.8 h1:31czK/TI9sNkxIKfaUfGlU47BAxQ0ztGgd9vPyqimf8=
 github.com/OneOfOne/xxhash v1.2.8/go.mod h1:eZbhyaAYD41SGSSsnmcpxVoRiQ/MPUTjUdIIOT9Um7Q=

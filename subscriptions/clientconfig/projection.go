@@ -1,21 +1,20 @@
-package local
+package clientconfig
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
-	shareduri "github.com/AviaryDevs/solovey-runtime/subscriptions/uri"
-	"strconv"
 	"strings"
 
-	"github.com/AviaryDevs/solovey-backend/storage/model"
 	"github.com/AviaryDevs/solovey-host/subscriptions/canonical"
+	"github.com/AviaryDevs/solovey-host/subscriptions/clientfacts"
+	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
+	entityprotocol "github.com/AviaryDevs/solovey-runtime/config/protocol"
+	"github.com/AviaryDevs/solovey-runtime/config/tlschecks"
+	shareduri "github.com/AviaryDevs/solovey-runtime/subscriptions/uri"
 	"github.com/AviaryDevs/solovey-runtime/subscriptions/uri/codec"
-	clientfacts "github.com/AviaryDevs/solovey-ui/internal/entities/inbounds/clientfacts"
-	entitytls "github.com/AviaryDevs/solovey-ui/internal/entities/tls"
-	"github.com/AviaryDevs/solovey-ui/util/secretbox"
 )
 
 type OutboundSet struct {
@@ -46,7 +45,24 @@ func (s *OutboundSet) AppendMany(outbounds []map[string]interface{}, tags []stri
 	s.Tags = append(s.Tags, names...)
 }
 
-func BuildInboundOutbounds(clientConfig json.RawMessage, inbounds []*model.Inbound) (*OutboundSet, error) {
+// Inbound contains an already selected client template. Certificate may
+// resolve the serving public leaf if native Naive needs the pinned trust.
+type Inbound struct {
+	Type, CredentialID      string
+	Options, OutJson, Addrs json.RawMessage
+	HasTLS                  bool
+	Certificate             func() *x509.Certificate
+}
+
+type DeliveryPolicy struct {
+	CanDeliverJSON   func(kind string) bool
+	AcceptCredential func(value string) bool
+	AdmitTLS         tlschecks.OptionAdmission
+}
+
+// BuildInboundOutbounds projects authorized credentials and inbound templates
+// to canonical client outbounds. It never reads storage or grants access.
+func BuildInboundOutbounds(clientConfig json.RawMessage, inbounds []Inbound, policy DeliveryPolicy) (*OutboundSet, error) {
 	var configs map[string]interface{}
 	if err := json.Unmarshal(clientConfig, &configs); err != nil {
 		return nil, err
@@ -58,10 +74,10 @@ func BuildInboundOutbounds(clientConfig json.RawMessage, inbounds []*model.Inbou
 
 	set := &OutboundSet{}
 	for _, inbound := range inbounds {
-		if inbound == nil || !clientfacts.CanDeliver(inbound.Type, "json") || len(inbound.OutJson) < 5 {
+		if (policy.CanDeliverJSON != nil && !policy.CanDeliverJSON(inbound.Type)) || len(inbound.OutJson) < 5 {
 			continue
 		}
-		outbound, err := inboundOutboundConfig(configs, inbound)
+		outbound, err := inboundOutboundConfig(configs, inbound, policy)
 		if err != nil {
 			return nil, err
 		}
@@ -78,7 +94,7 @@ func BuildInboundOutbounds(clientConfig json.RawMessage, inbounds []*model.Inbou
 		}
 		if inbound.Type == "naive" {
 			if tls, ok := outbound["tls"].(map[string]interface{}); ok {
-				trust, err := entitytls.NaivePublicTrust(tls, inbound.Tls)
+				trust, err := tlschecks.NaivePublicTrust(tls, inbound.Certificate)
 				if err != nil {
 					return nil, err
 				}
@@ -86,7 +102,7 @@ func BuildInboundOutbounds(clientConfig json.RawMessage, inbounds []*model.Inbou
 			}
 			for _, address := range addrs {
 				if tls, ok := address["tls"].(map[string]interface{}); ok {
-					trust, err := entitytls.NaivePublicTrust(tls, inbound.Tls)
+					trust, err := tlschecks.NaivePublicTrust(tls, inbound.Certificate)
 					if err != nil {
 						return nil, err
 					}
@@ -123,7 +139,7 @@ func BuildInboundOutbounds(clientConfig json.RawMessage, inbounds []*model.Inbou
 			}
 		}
 		raw, _ := json.Marshal(outbound)
-		if err := diagnostics.FirstError(entitytls.PublicExportFindings(raw)); err != nil {
+		if err := diagnostics.FirstError(tlschecks.PublicExportFindings(raw)); err != nil {
 			return nil, err
 		}
 	}
@@ -158,35 +174,11 @@ func AppendExternalLinkOutbounds(set *OutboundSet, links []string) {
 	set.AppendMany(incoming.Outbounds, incoming.Tags)
 }
 
-func PrependDefaultJSONOutbounds(set *OutboundSet) {
-	if set == nil {
-		return
-	}
-	set.Outbounds, set.Tags = canonical.NamedOutbounds(set.Outbounds, "proxy", "auto", "direct")
-	tags := append([]string(nil), set.Tags...)
-	defaultOutbounds := []map[string]interface{}{
-		{
-			"outbounds": append([]string{"auto", "direct"}, tags...),
-			"tag":       "proxy",
-			"type":      "selector",
-		},
-		{
-			"tag":       "auto",
-			"type":      "urltest",
-			"outbounds": tags,
-			"url":       "http://www.gstatic.com/generate_204",
-			"interval":  "10m",
-			"tolerance": 50,
-		},
-		{
-			"type": "direct",
-			"tag":  "direct",
-		},
-	}
-	set.Outbounds = append(defaultOutbounds, set.Outbounds...)
+func (p DeliveryPolicy) acceptsCredential(value string) bool {
+	return value != "" && (p.AcceptCredential == nil || p.AcceptCredential(value))
 }
 
-func inboundOutboundConfig(configs map[string]interface{}, inbound *model.Inbound) (map[string]interface{}, error) {
+func inboundOutboundConfig(configs map[string]interface{}, inbound Inbound, policy DeliveryPolicy) (map[string]interface{}, error) {
 	var outbound map[string]interface{}
 	if err := json.Unmarshal(inbound.OutJson, &outbound); err != nil {
 		return nil, err
@@ -219,7 +211,7 @@ func inboundOutboundConfig(configs map[string]interface{}, inbound *model.Inboun
 		config, _ := configs[protocol].(map[string]any)
 		username, _ := config["name"].(string)
 		password, _ := config["password"].(string)
-		if username == "" || password == "" || secretbox.IsEncrypted(password) {
+		if username == "" || !policy.acceptsCredential(password) {
 			return nil, fmt.Errorf("CLIENT_CREDENTIAL_DELIVERY_UNAVAILABLE")
 		}
 		userField := "username"
@@ -232,8 +224,8 @@ func inboundOutboundConfig(configs map[string]interface{}, inbound *model.Inboun
 	if protocol == "sudoku" {
 		config, _ := configs["sudoku"].(map[string]any)
 		keys, _ := config["keys"].(map[string]any)
-		key, _ := keys[strconv.FormatUint(uint64(inbound.Id), 10)].(string)
-		if key == "" || secretbox.IsEncrypted(key) {
+		key, _ := keys[inbound.CredentialID].(string)
+		if !policy.acceptsCredential(key) {
 			return nil, fmt.Errorf("CLIENT_CREDENTIAL_DELIVERY_UNAVAILABLE")
 		}
 		outbound["key"] = key
@@ -249,14 +241,14 @@ func inboundOutboundConfig(configs map[string]interface{}, inbound *model.Inboun
 		if err != nil {
 			return nil, err
 		}
-		if err := diagnostics.FirstError(entitytls.ProtocolValidator().CurrentFindings(protocol, "outbound", "subscription", raw)); err != nil {
+		if err := diagnostics.FirstError((entityprotocol.Validator{AdmitTLS: policy.AdmitTLS}).CurrentFindings(protocol, "outbound", "subscription", raw)); err != nil {
 			return nil, err
 		}
 	}
 	return outbound, nil
 }
 
-func shadowsocksOutboundConfig(configs map[string]interface{}, inbound *model.Inbound, outbound map[string]interface{}) (map[string]interface{}, error) {
+func shadowsocksOutboundConfig(configs map[string]interface{}, inbound Inbound, outbound map[string]interface{}) (map[string]interface{}, error) {
 	var userPass []string
 	var inboundOptions map[string]interface{}
 	if err := json.Unmarshal(inbound.Options, &inboundOptions); err != nil {
@@ -277,10 +269,10 @@ func shadowsocksOutboundConfig(configs map[string]interface{}, inbound *model.In
 	return outbound, nil
 }
 
-func mergeClientProtocolConfig(configs map[string]interface{}, inbound *model.Inbound, outbound map[string]interface{}, protocol string) {
+func mergeClientProtocolConfig(configs map[string]interface{}, inbound Inbound, outbound map[string]interface{}, protocol string) {
 	stripFlow := false
 	if protocol == "vless" {
-		if inbound.TlsId == 0 {
+		if !inbound.HasTLS {
 			stripFlow = true
 		} else if transport, ok := outbound["transport"].(map[string]interface{}); ok {
 			if transportType, _ := transport["type"].(string); transportType != "" && transportType != "tcp" {
@@ -290,14 +282,14 @@ func mergeClientProtocolConfig(configs map[string]interface{}, inbound *model.In
 	}
 	config, _ := configs[protocol].(map[string]interface{})
 	for key, value := range config {
-		if key == "name" || key == "alterId" || (key == "flow" && (inbound.TlsId == 0 || stripFlow)) {
+		if key == "name" || key == "alterId" || (key == "flow" && (!inbound.HasTLS || stripFlow)) {
 			continue
 		}
 		outbound[key] = value
 	}
 }
 
-func inboundAddresses(inbound *model.Inbound) ([]map[string]interface{}, error) {
+func inboundAddresses(inbound Inbound) ([]map[string]interface{}, error) {
 	var addrs []map[string]interface{}
 	if err := json.Unmarshal(inbound.Addrs, &addrs); err != nil {
 		return nil, err

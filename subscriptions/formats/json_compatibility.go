@@ -7,16 +7,12 @@ import (
 	"github.com/AviaryDevs/solovey-runtime/config/compatibility"
 	"strings"
 
-	settingcatalog "github.com/AviaryDevs/solovey-backend/settings/catalog"
-	"github.com/AviaryDevs/solovey-backend/storage/model"
+	"github.com/AviaryDevs/solovey-runtime/config/candidate"
 	"github.com/AviaryDevs/solovey-runtime/config/diagnostics"
 	entityprotocol "github.com/AviaryDevs/solovey-runtime/config/protocol"
 	corerules "github.com/AviaryDevs/solovey-runtime/config/rules"
-	entityinbounds "github.com/AviaryDevs/solovey-ui/internal/entities/inbounds"
-	entitytls "github.com/AviaryDevs/solovey-ui/internal/entities/tls"
-	singboxconfig "github.com/AviaryDevs/solovey-ui/internal/singbox/config"
-	"github.com/AviaryDevs/solovey-ui/internal/singbox/validation"
-	"gorm.io/gorm"
+	"github.com/AviaryDevs/solovey-runtime/config/tlschecks"
+	"github.com/AviaryDevs/solovey-runtime/core/configcheck"
 )
 
 type JSONExtensionCompatibility struct {
@@ -29,19 +25,19 @@ type JSONExtensionCompatibility struct {
 // The subscription owner only adapts its flat storage to core-owner inputs.
 // It owns no HTTP/DNS grammar and never fabricates a resolver. The two stable
 // outbound identities come from the existing local subscription generator.
-func PrepareJSONExtensionUpgrade(extension []byte) (JSONExtensionCompatibility, error) {
-	return prepareJSONExtension(extension, true)
+func PrepareJSONExtensionUpgrade(extension []byte, policy candidate.Policy) (JSONExtensionCompatibility, error) {
+	return prepareJSONExtension(extension, true, policy)
 }
-func CanonicalJSONExtension(extension []byte) (JSONExtensionCompatibility, error) {
-	return prepareJSONExtension(extension, false)
+func CanonicalJSONExtension(extension []byte, policy candidate.Policy) (JSONExtensionCompatibility, error) {
+	return prepareJSONExtension(extension, false, policy)
 }
 
-func prepareJSONExtension(extension []byte, historical bool) (JSONExtensionCompatibility, error) {
+func prepareJSONExtension(extension []byte, historical bool, policy candidate.Policy) (JSONExtensionCompatibility, error) {
 	result := JSONExtensionCompatibility{Original: bytes.Clone(extension), Candidate: bytes.Clone(extension), Outcome: diagnostics.LosslessAutomatic}
 	if len(bytes.TrimSpace(extension)) == 0 {
 		return result, nil
 	}
-	result.Findings = append(result.Findings, entitytls.PublicExportFindings(extension)...)
+	result.Findings = append(result.Findings, tlschecks.PublicExportFindings(extension)...)
 	if diagnostics.FirstError(result.Findings) != nil {
 		return finishExtension(result)
 	}
@@ -80,7 +76,7 @@ func prepareJSONExtension(extension []byte, historical bool) (JSONExtensionCompa
 				}
 				_ = json.Unmarshal(source, &header)
 				path := fmt.Sprintf("inbounds[%d]", i)
-				listen, err := entityinbounds.PrepareOptionsUpgrade(header.Type, path, source)
+				listen, err := compatibility.PrepareInboundOptionsUpgrade(header.Type, path, source)
 				result.Findings = append(result.Findings, listen.Findings...)
 				if err != nil {
 					return finishExtension(result)
@@ -111,14 +107,14 @@ func prepareJSONExtension(extension []byte, historical bool) (JSONExtensionCompa
 		}
 	}
 	if historical {
-		transformed, err := singboxconfig.PrepareHTTPUpgrade(candidate)
+		transformed, err := compatibility.PrepareHTTPUpgrade(candidate, policy.ManagedRuleSet)
 		result.Findings = append(result.Findings, transformed.Findings...)
 		if err != nil {
 			return finishExtension(result)
 		}
 		candidate = transformed.Candidate
 	} else {
-		findings, err := singboxconfig.ValidateHTTPConfig(candidate)
+		findings, err := compatibility.ValidateHTTPConfig(candidate, policy.ManagedRuleSet)
 		result.Findings = append(result.Findings, findings...)
 		if err != nil {
 			return finishExtension(result)
@@ -142,12 +138,12 @@ func prepareJSONExtension(extension []byte, historical bool) (JSONExtensionCompa
 			return finishExtension(result)
 		}
 	}
-	result.Findings = append(result.Findings, entityinbounds.TUNDNSFindings(candidate)...)
-	result.Findings = append(result.Findings, validation.OwnerOptionsFindings(candidate)...)
+	result.Findings = append(result.Findings, compatibility.TUNDNSFindings(candidate)...)
+	result.Findings = append(result.Findings, policy.OwnerOptionsFindings(candidate)...)
 	if diagnostics.FirstError(result.Findings) != nil {
 		return finishExtension(result)
 	}
-	if err := validation.ValidateConfigShape(candidate); err != nil {
+	if err := (configcheck.DryChecker{Policy: policy}).ValidateConfigShape(candidate); err != nil {
 		result.Findings = append(result.Findings, diagnostics.Finding{Kind: "subscription", Path: "subJsonExt", Code: "SUBSCRIPTION_PINNED_SCHEMA_REJECTED", Severity: diagnostics.Error, Message: "The assembled subscription extension is rejected by the pinned schema. Correct its current owner fields before retrying; submitted values are excluded.", MigrationOutcome: diagnostics.ManualRequired, OperatorActionRequired: true})
 		return finishExtension(result)
 	}
@@ -173,24 +169,6 @@ func prepareJSONExtension(extension []byte, historical bool) (JSONExtensionCompa
 		result.Candidate = transformed
 	}
 	return finishExtension(result)
-}
-
-// StageStoredUpgrade adapts this owner's setting inside the existing caller
-// transaction; semantic transforms and classification stay with core owners.
-func StageStoredUpgrade(tx *gorm.DB) ([]diagnostics.Finding, error) {
-	if !tx.Migrator().HasTable(&model.Setting{}) {
-		return nil, nil
-	}
-	var row model.Setting
-	query := tx.Where("key = ?", settingcatalog.SubJsonExtKey).Limit(1).Find(&row)
-	if query.Error != nil || query.RowsAffected == 0 {
-		return nil, query.Error
-	}
-	prepared, err := PrepareJSONExtensionUpgrade([]byte(row.Value))
-	if err == nil && !bytes.Equal(prepared.Candidate, []byte(row.Value)) {
-		err = tx.Model(&model.Setting{}).Where("key = ?", row.Key).Update("value", string(prepared.Candidate)).Error
-	}
-	return prepared.Findings, err
 }
 
 func finishExtension(result JSONExtensionCompatibility) (JSONExtensionCompatibility, error) {

@@ -46,3 +46,10 @@ Subscription parsers, wire codecs and their tests came from the
 The history imports retain authors, dates and exact source commit references.
 The relocation commits preserve the source blobs before binding to public
 interfaces. Panel storage and publication authority remain with the consumer.
+
+The full candidate pipeline, entity eligibility, managed Rule Set assets,
+client generation and Core binding checks derive from the
+[accepted Panel sources](https://github.com/AviaryDevs/solovey-ui/tree/a3aadae5b42675a809c9b41b9599a1dc99c914f7).
+Their history is preserved in the path-filtered ancestry and unmodified
+relocations `5962f176`, `98160f26` and `80606080`. Tests that exercise a
+consumer's SQL, publisher, credential ownership or installation remain there.

@@ -1,11 +1,11 @@
-package assembly
+package zapretcore
 
 import (
 	"errors"
 	"strings"
 	"testing"
 
-	entityoutbounds "github.com/AviaryDevs/solovey-ui/internal/entities/outbounds"
+	"encoding/json"
 )
 
 func TestZapretInterfaceRouteDefaults(t *testing.T) {
@@ -25,14 +25,14 @@ func TestZapretInterfaceRouteDefaults(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			config := []byte(`{"route":{` + tc.route + `},"outbounds":[{"type":"direct","tag":"selected"` + tc.dial + `},{"type":"direct","tag":"control"}]}`)
-			err := validateZapretCoreProfile(config, true)
+			err := validateRouteFixture(config)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)
 				}
 				return
 			}
-			if !errors.Is(err, entityoutbounds.ErrZapretPacketPathUnqualified) || !strings.Contains(err.Error(), tc.want) {
+			if !errors.Is(err, ErrPacketPathUnqualified) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})
@@ -51,7 +51,7 @@ func TestZapretCoreProfileChecksMarkDomain(t *testing.T) {
 		{`{"route":{"default_mark":"0x40000000"},"outbounds":[{"tag":"selected","routing_mark":"0x80000000"}]}`, true},
 		{`{"route":{"default_mark":1073741824},"outbounds":[{"tag":"selected"}]}`, true},
 	} {
-		if err := validateZapretCoreProfile([]byte(tc.config), true); tc.want && err != nil || !tc.want && !errors.Is(err, entityoutbounds.ErrZapretPacketPathUnqualified) {
+		if err := validateRouteFixture([]byte(tc.config)); tc.want && err != nil || !tc.want && !errors.Is(err, ErrPacketPathUnqualified) {
 			t.Errorf("%s: got %v, accept = %t", tc.config, err, tc.want)
 		}
 	}
@@ -72,11 +72,19 @@ func TestZapretCoreProfileOnlyIgnoresDecodedZeroMarks(t *testing.T) {
 				`{"outbounds":[{"tag":"unselected","routing_mark":` + tc.mark + `}]}`,
 				`{"endpoints":[{"tag":"endpoint","routing_mark":` + tc.mark + `}]}`,
 			} {
-				err := validateZapretCoreProfile([]byte(config), true)
-				if tc.want && err != nil || !tc.want && !errors.Is(err, entityoutbounds.ErrZapretPacketPathUnqualified) {
+				err := validateRouteFixture([]byte(config))
+				if tc.want && err != nil || !tc.want && !errors.Is(err, ErrPacketPathUnqualified) {
 					t.Errorf("%s: got %v, accept = %t", config, err, tc.want)
 				}
 			}
 		})
 	}
+}
+
+func validateRouteFixture(config []byte) error {
+	var profile CoreProfile
+	if err := json.Unmarshal(config, &profile); err != nil {
+		return err
+	}
+	return profile.ValidateRoute()
 }

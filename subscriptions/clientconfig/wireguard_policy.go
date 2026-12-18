@@ -1,4 +1,4 @@
-package endpoints
+package clientconfig
 
 import (
 	"bytes"
@@ -9,24 +9,29 @@ import (
 	"strings"
 )
 
-// PeerDeliveryPolicy belongs to the endpoint's Panel metadata. It never enters
-// the core options and cannot change the serving peer's route authority.
-type PeerDeliveryPolicy struct {
+// peerPolicy configures the client only. It cannot change the serving peer's
+// options or route authority.
+type peerPolicy struct {
 	PublicEndpoint   string          `json:"publicEndpoint"`
 	DNS              json.RawMessage `json:"dns"`
 	ClientAllowedIPs []string        `json:"clientAllowedIPs"`
 	ClientKeepalive  *uint16         `json:"clientKeepalive"`
 }
 
-func peerDeliveryPolicy(extension []byte) (PeerDeliveryPolicy, string, error) {
-	var policy PeerDeliveryPolicy
+func ValidatePeerPolicy(extension []byte) error {
+	_, _, err := peerDeliveryPolicy(extension)
+	return err
+}
+
+func peerDeliveryPolicy(extension []byte) (peerPolicy, string, error) {
+	var policy peerPolicy
 	if len(extension) > 1<<20 || len(extension) > 0 && json.Unmarshal(extension, &policy) != nil {
 		return policy, "", ErrPeerConfigUnavailable
 	}
 	if policy.PublicEndpoint != "" {
 		host, port, err := net.SplitHostPort(policy.PublicEndpoint)
 		number, portErr := strconv.ParseUint(port, 10, 16)
-		if err != nil || portErr != nil || number == 0 || !peerConfigHost(host) {
+		if err != nil || portErr != nil || number == 0 || !ValidPeerHost(host) {
 			return policy, "", ErrPeerConfigUnavailable
 		}
 	}
@@ -56,7 +61,7 @@ func peerDeliveryPolicy(extension []byte) (PeerDeliveryPolicy, string, error) {
 				return policy, "", ErrPeerConfigUnavailable
 			}
 			for _, value := range list {
-				if !peerConfigHost(value) {
+				if !ValidPeerHost(value) {
 					return policy, "", ErrPeerConfigUnavailable
 				}
 			}
@@ -68,7 +73,7 @@ func peerDeliveryPolicy(extension []byte) (PeerDeliveryPolicy, string, error) {
 	}
 	if dns != "" {
 		for _, value := range strings.Split(dns, ",") {
-			if !peerConfigHost(strings.TrimSpace(value)) {
+			if !ValidPeerHost(strings.TrimSpace(value)) {
 				return policy, "", ErrPeerConfigUnavailable
 			}
 		}
