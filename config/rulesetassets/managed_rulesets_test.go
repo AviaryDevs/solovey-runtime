@@ -29,6 +29,19 @@ func TestManagedIdentityAndSeedPathProjection(t *testing.T) {
 	if result, changed, err := Rewrite(conflict, asset, asset.RuntimePath); err == nil || changed || !bytes.Equal(result, conflict) {
 		t.Fatal("rewrote operator-owned rule set")
 	}
+	if result, err := Prepare(conflict, asset, func() error {
+		t.Fatal("conflicting definition reached asset preparation")
+		return nil
+	}); err == nil || result != nil {
+		t.Fatal("conflicting definition did not stop runtime projection")
+	}
+	prepared := 0
+	if result, err := Prepare(config, asset, func() error { prepared++; return nil }); err != nil || prepared != 1 || bytes.Count(result, []byte(asset.RuntimePath)) != 2 {
+		t.Fatalf("selected asset not prepared and projected: %s (%d), %v", result, prepared, err)
+	}
+	if _, err := Prepare(config, asset, nil); err == nil {
+		t.Fatal("selected asset without a preparer was admitted")
+	}
 }
 
 func TestManagedGeositeRefreshUsesOnlyValidatedCacheOnDownloadFailure(t *testing.T) {
