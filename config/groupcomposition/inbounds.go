@@ -78,6 +78,36 @@ func BuildInbounds(rows []Entity) (InboundIndex, error) {
 func (i InboundIndex) Parent(tag string) string    { return i.parents[tag] }
 func (i InboundIndex) Members(tag string) []string { return slices.Clone(i.members[tag]) }
 
+// Render embeds the selected group's canonical members in declared order.
+// The caller supplies each member's native options and owned credentials.
+func (i InboundIndex) Render(tag string, raw json.RawMessage, renderMember func(string) (json.RawMessage, error)) (json.RawMessage, error) {
+	members := i.members[tag]
+	if len(members) == 0 || renderMember == nil {
+		return nil, fmt.Errorf("INBOUND_GROUP_MEMBERS_INVALID: no canonical group projection")
+	}
+	children := make([]json.RawMessage, 0, len(members))
+	for _, member := range members {
+		child, err := renderMember(member)
+		if err != nil {
+			return nil, err
+		}
+		children = append(children, child)
+	}
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return nil, err
+	}
+	if config == nil {
+		return nil, fmt.Errorf("INBOUND_GROUP_OPTIONS_INVALID")
+	}
+	var err error
+	config["inbounds"], err = json.Marshal(children)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(config)
+}
+
 // Root preserves an ordinary inbound tag and resolves a member to its one
 // owning group. Consumers use the same result for rendering and reapply.
 func (i InboundIndex) Root(tag string) string {

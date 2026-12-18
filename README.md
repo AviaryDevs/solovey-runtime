@@ -6,9 +6,14 @@ not call the kernel or persist policy. Authority and the exact candidate fence
 stay with the composing operation. `config/rules` validates route and DNS
 rules against the selected provider and projects only proven legacy rule
 upgrades. It does not write the original configuration or approve a candidate.
-`config/baseconfig` validates and assembles native configuration sections from
-caller-supplied data. Panel SQL, transactions and managed asset acquisition stay
-with the composer; the shared library does not depend on those adapters.
+`config/candidate` prepares a complete configuration from a base document and
+desired rows. It applies compatibility transforms, selects eligible entities
+through `config/entityprojection`, and calls consumer renderers for selected
+sections. `config/baseconfig` owns the native merge and `core/configcheck` the
+pinned-provider dry checks. `config/rulesetassets` prepares admitted managed
+assets using Platform's cache writes. SQL, authority, source admission and
+selection of asset paths stay with the composer. `config/zapretcore` validates
+stored binding and Core settings without linking or admitting the component.
 `core/entityapply` applies persisted local changes in dependency order through
 a consumer-supplied row resolver. The composer retains transactions, publication,
 and recovery.
@@ -26,8 +31,10 @@ pre/post execution revision checks and evidence publication.
 
 `subscriptions/parser` implements the Host parsing port for URI lists and
 sing-box, Xray and Clash documents. `subscriptions/uri` owns the wire codec
-and client-link rendering. Neither fetches network content, selects stored
-credentials, or registers a publisher or component.
+and client links; `subscriptions/formats` owns client serialization and
+template compatibility; `subscriptions/clientconfig` renders client outbounds
+and WireGuard configurations from admitted inputs. These packages do not read
+stored credentials, grant delivery authority, or register a publisher.
 
 `core/inboundmutation` edits native Reality and Trojan fallback targets and
 returns exact before-images. Transaction ordering, authority and checkpoint

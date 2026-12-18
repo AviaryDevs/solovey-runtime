@@ -5,7 +5,7 @@ go 1.26.11
 require (
 	filippo.io/edwards25519 v1.2.0
 	github.com/AviaryDevs/solovey-host v0.12.18
-	github.com/AviaryDevs/solovey-platform v0.3.15
+	github.com/AviaryDevs/solovey-platform v0.3.16
 	github.com/anytls/sing-anytls v0.0.11
 	github.com/coder/websocket v1.8.14
 	github.com/dolonet/mtg-multi v1.8.0

@@ -64,6 +64,10 @@ jobs:
           git merge-base --is-ancestor debe8f053b2a41775adccfe280511ccd3604f397 HEAD
           git merge-base --is-ancestor 799293d35549857b74054f324d37bce6f4539ea7 HEAD
           git merge-base --is-ancestor 7195def33237e61701c0e7bfeab1c729ca6e4cf4 HEAD
+          git merge-base --is-ancestor 5962f176d790e451ccf747a83b2e113fa7f3c247 HEAD
+          git merge-base --is-ancestor 98160f2688aff1f79a130eb0d5cdd3483d057e2a HEAD
+          git merge-base --is-ancestor 80606080108c291347a8a40f126a781136f1e4b0 HEAD
+          git merge-base --is-ancestor 5efd9b8c4d0e689e95d504df49b54689c6ba2935 HEAD
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version-file: go.mod
@@ -72,7 +76,7 @@ jobs:
       - name: Verify executable owner boundaries
         shell: bash
         run: |
-          packages=$(go list -deps -test -tags "$RUNTIME_TAGS" ./core/box ./core/runtime ./core/localproxyprobe ./core/restart ./core/entityapply ./core/failover ./core/inboundshape ./core/inboundmutation ./core/resourceinventory ./core/transportshape ./config/compatibility ./config/protocol ./config/semanticjson ./config/tlschecks ./network/planner ./subscriptions/...)
+          packages=$(go list -deps -test -tags "$RUNTIME_TAGS" ./core/box ./core/runtime ./core/localproxyprobe ./core/restart ./core/entityapply ./core/failover ./core/inboundshape ./core/inboundmutation ./core/resourceinventory ./core/transportshape ./core/configcheck ./config/... ./network/planner ./subscriptions/...)
           if grep -E '^github\.com/AviaryDevs/(solovey-(ui|node|backend|frontend)|solovey-component-[^/]+)(/|$)' <<<"$packages"; then
             echo 'Local runtime execution must not depend on product or component adapters' >&2
             exit 1

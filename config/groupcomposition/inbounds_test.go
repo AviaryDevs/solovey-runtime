@@ -2,6 +2,7 @@ package groupcomposition
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -31,6 +32,17 @@ func TestGroupsKeepOneCanonicalOwnerWithoutCopyingChildren(t *testing.T) {
 	after, _ := json.Marshal(rows)
 	if string(before) != string(after) {
 		t.Fatal("building composition mutated persisted state")
+	}
+	input := json.RawMessage(`{"type":"bond","tag":"bundle","inbounds":["second","first"]}`)
+	result, err := index.Render("bundle", input, func(tag string) (json.RawMessage, error) {
+		return json.Marshal(map[string]string{"tag": tag})
+	})
+	if err != nil || string(result) != `{"inbounds":[{"tag":"second"},{"tag":"first"}],"tag":"bundle","type":"bond"}` {
+		t.Fatalf("native group projection changed: %s, %v", result, err)
+	}
+	memberErr := errors.New("member credentials unavailable")
+	if result, err := index.Render("bundle", input, func(string) (json.RawMessage, error) { return nil, memberErr }); !errors.Is(err, memberErr) || result != nil {
+		t.Fatal("member rejection published a partial group or lost its error")
 	}
 }
 
