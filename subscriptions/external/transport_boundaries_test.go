@@ -32,7 +32,7 @@ func TestExternalDialRejectsPrivateDNSAnswerAfterPublicValidation(t *testing.T) 
 		}
 		return
 	}
-	t.Setenv("SUI_ALLOW_PRIVATE_SUB_URLS", "")
+	guarded := testClient()
 	var private atomic.Bool
 	var workers sync.WaitGroup
 	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -78,12 +78,12 @@ func TestExternalDialRejectsPrivateDNSAnswerAfterPublicValidation(t *testing.T) 
 		return client, nil
 	}}
 	t.Cleanup(workers.Wait)
-	if err := ValidateURLContext(t.Context(), "https://source.fixture.invalid/subscription"); err != nil {
+	if err := guarded.ValidateURLContext(t.Context(), "https://source.fixture.invalid/subscription"); err != nil {
 		t.Fatalf("public validation fixture failed: %v", err)
 	}
 	private.Store(true)
 	called := false
-	dial := validatedExternalDial(func(context.Context, string, string) (net.Conn, error) {
+	dial := guarded.validatedDial(func(context.Context, string, string) (net.Conn, error) {
 		called = true
 		return nil, errors.New("unexpected execution")
 	})
@@ -103,7 +103,7 @@ func (f subscriptionBoundaryTransport) RoundTrip(request *http.Request) (*http.R
 }
 
 func TestExternalFetchRejectsOversizedAndFailedResponses(t *testing.T) {
-	t.Setenv("SUI_ALLOW_PRIVATE_SUB_URLS", "")
+	guarded := testClient()
 	for _, fixture := range []struct {
 		name         string
 		status, size int
@@ -117,7 +117,7 @@ func TestExternalFetchRejectsOversizedAndFailedResponses(t *testing.T) {
 			client := &http.Client{Transport: subscriptionBoundaryTransport(func(request *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: fixture.status, Header: make(http.Header), Body: &subscriptionBoundaryBody{Reader: strings.NewReader(strings.Repeat("x", fixture.size)), closed: &closed}, Request: request}, nil
 			})}
-			result, err := fetchWithClientContext(t.Context(), "https://93.184.216.34/subscription", "", nil, client)
+			result, err := guarded.fetchWithClientContext(t.Context(), "https://93.184.216.34/subscription", "", nil, client)
 			if err == nil || !strings.Contains(err.Error(), fixture.message) || result != "" || !closed {
 				t.Fatalf("failed response accepted or leaked body: bytes=%d closed=%t err=%v", len(result), closed, err)
 			}
@@ -133,14 +133,14 @@ type subscriptionBoundaryBody struct {
 func (b *subscriptionBoundaryBody) Close() error { *b.closed = true; return nil }
 
 func TestExternalRedirectRejectsMetadataAndPrivateDestinations(t *testing.T) {
-	t.Setenv("SUI_ALLOW_PRIVATE_SUB_URLS", "")
+	guarded := testClient()
 	previous, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://93.184.216.34/source", nil)
 	for _, target := range []string{"https://127.0.0.1/sub", "https://10.0.0.1/sub", "https://169.254.169.254/latest/meta-data", "https://[::1]/sub"} {
 		next, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := externalRedirectPolicy(next, []*http.Request{previous}); err == nil {
+		if err := guarded.checkRedirect(next, []*http.Request{previous}); err == nil {
 			t.Fatal("redirect accepted forbidden destination", target)
 		}
 	}

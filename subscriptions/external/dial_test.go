@@ -11,21 +11,21 @@ import (
 )
 
 func TestOutboundFetchKeepsDestinationBoundaryAndNeverFallsBack(t *testing.T) {
-	t.Setenv("SUI_ALLOW_PRIVATE_SUB_URLS", "")
+	guarded := testClient()
 	calls := 0
 	blocked := errors.New("selected outbound stopped")
 	dial := func(context.Context, string, string) (net.Conn, error) {
 		calls++
 		return nil, blocked
 	}
-	if _, err := validatedExternalDial(dial)(context.Background(), "tcp", "127.0.0.1:80"); !errors.Is(err, errBlockedExternalAddress) || calls != 0 {
+	if _, err := guarded.validatedDial(dial)(context.Background(), "tcp", "127.0.0.1:80"); !errors.Is(err, errBlockedExternalAddress) || calls != 0 {
 		t.Fatal("outbound bypassed private-address validation", err)
 	}
 	client := &http.Client{Transport: &http.Transport{DialContext: dial}}
-	if _, err := FetchWithOutboundContext(context.Background(), "https://8.8.8.8/sub", "", nil, client); !errors.Is(err, blocked) || calls != 1 {
+	if _, err := guarded.FetchWithOutboundContext(context.Background(), "https://8.8.8.8/sub", "", nil, client); !errors.Is(err, blocked) || calls != 1 {
 		t.Fatal("selected dial authority was ignored or replaced with a direct fallback", err, calls)
 	}
-	if _, err := FetchWithOutboundContext(context.Background(), "https://8.8.8.8/sub", "", nil, &http.Client{}); err == nil {
+	if _, err := guarded.FetchWithOutboundContext(context.Background(), "https://8.8.8.8/sub", "", nil, &http.Client{}); err == nil {
 		t.Fatal("missing outbound transport became the default transport")
 	}
 }
@@ -34,12 +34,12 @@ func TestOutboundFetchKeepsDestinationBoundaryAndNeverFallsBack(t *testing.T) {
 // connections that resolve to private addresses, even when the URL passed
 // validation. This guards against DNS-rebinding attacks.
 func TestExternalHTTPClientDialerBlocksLoopback(t *testing.T) {
-	t.Setenv("SUI_ALLOW_PRIVATE_SUB_URLS", "")
+	guarded := testClient()
 
 	srv := httptest.NewServer(nil)
 	defer srv.Close()
 
-	transport, ok := getExternalHTTPClient().Transport.(*http.Transport)
+	transport, ok := guarded.direct.Transport.(*http.Transport)
 	if !ok || transport.DialContext == nil {
 		t.Fatalf("expected configured *http.Transport with DialContext")
 	}
@@ -54,12 +54,12 @@ func TestExternalHTTPClientDialerBlocksLoopback(t *testing.T) {
 }
 
 func TestExternalHTTPClientDialerAllowsWhenOptedIn(t *testing.T) {
-	t.Setenv("SUI_ALLOW_PRIVATE_SUB_URLS", "true")
+	guarded := New(Policy{Unrestricted: func() bool { return true }})
 
 	srv := httptest.NewServer(nil)
 	defer srv.Close()
 
-	transport, ok := getExternalHTTPClient().Transport.(*http.Transport)
+	transport, ok := guarded.direct.Transport.(*http.Transport)
 	if !ok || transport.DialContext == nil {
 		t.Fatalf("expected configured *http.Transport with DialContext")
 	}
@@ -72,7 +72,7 @@ func TestExternalHTTPClientDialerAllowsWhenOptedIn(t *testing.T) {
 }
 
 func TestExternalHTTPClientDoesNotUseEnvironmentProxy(t *testing.T) {
-	client := newExternalHTTPClient()
+	client := testClient().direct
 	transport, ok := client.Transport.(*http.Transport)
 	if !ok {
 		t.Fatalf("expected configured *http.Transport")

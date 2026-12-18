@@ -5,13 +5,20 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 )
+
+func testClient() *Client {
+	return New(Policy{IsBlockedAddr: func(addr netip.Addr) bool {
+		return addr != netip.MustParseAddr("93.184.216.34") && addr != netip.MustParseAddr("8.8.8.8")
+	}})
+}
 
 func TestFetchContextHonorsPreCanceledRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := FetchContext(ctx, "https://example.com/subscription"); err == nil {
+	if _, err := testClient().FetchContext(ctx, "https://example.com/subscription"); err == nil {
 		t.Fatal("pre-canceled subscription fetch should fail")
 	}
 }
@@ -31,21 +38,21 @@ func TestValidateExternalURLRejectsUnsafeTargets(t *testing.T) {
 		"http://[2001:db8::1]/sub.txt",
 	}
 	for _, rawURL := range tests {
-		if err := ValidateURL(rawURL); err == nil {
+		if err := testClient().ValidateURL(rawURL); err == nil {
 			t.Fatalf("expected %s to be rejected", rawURL)
 		}
 	}
 }
 
 func TestValidateExternalURLAllowsPrivateTargetsWhenExplicitlyEnabled(t *testing.T) {
-	t.Setenv("SUI_ALLOW_PRIVATE_SUB_URLS", "true")
-	if err := ValidateURL("http://127.0.0.1/sub.txt"); err != nil {
+	client := New(Policy{Unrestricted: func() bool { return true }})
+	if err := client.ValidateURL("http://127.0.0.1/sub.txt"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestFetchRedirectDoesNotLeakSourceCredentialsOrReferer(t *testing.T) {
-	t.Setenv("SUI_ALLOW_PRIVATE_SUB_URLS", "true")
+	client := New(Policy{Unrestricted: func() bool { return true }})
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Referer"); got != "" {
 			t.Fatalf("redirect target received Referer %q", got)
@@ -67,7 +74,7 @@ func TestFetchRedirectDoesNotLeakSourceCredentialsOrReferer(t *testing.T) {
 	defer source.Close()
 
 	headers := http.Header{"authorization": {"Bearer private-source-canary"}, "Cookie": {"key=private-source-canary"}, "X-Private-Token": {"private-source-canary"}, "X-Scopes": {"a", "b"}}
-	data, err := FetchWithHeadersContext(context.Background(), source.URL+"/sub?token=secret", "", headers)
+	data, err := client.FetchWithHeadersContext(context.Background(), source.URL+"/sub?token=secret", "", headers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,5 +96,16 @@ func TestFetchHeadersRejectFramingInjectionAndCaseAliases(t *testing.T) {
 		if err := ValidateFetchHeaders(headers); !errors.Is(err, ErrFetchHeadersInvalid) {
 			t.Fatal("invalid private request headers were accepted", err)
 		}
+	}
+}
+
+func TestRedirectRejectsDowngradeAndMissingPolicyDenies(t *testing.T) {
+	previous, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://93.184.216.34/a", nil)
+	next, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://93.184.216.34/b", nil)
+	if err := testClient().checkRedirect(next, []*http.Request{previous}); err == nil {
+		t.Fatal("allowed a redirect to downgrade HTTPS")
+	}
+	if err := New(Policy{}).ValidateURL(previous.URL.String()); err == nil {
+		t.Fatal("a missing egress policy granted address authority")
 	}
 }

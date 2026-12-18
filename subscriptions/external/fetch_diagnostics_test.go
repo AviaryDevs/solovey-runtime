@@ -3,12 +3,11 @@ package external
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/AviaryDevs/solovey-ui/logger"
 )
 
 type diagnosticRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -26,7 +25,6 @@ func (b *diagnosticBody) Read([]byte) (int, error) { return 0, b.failure }
 func (b *diagnosticBody) Close() error             { b.closed = true; return nil }
 
 func TestFetchTransportLogsNeverContainCredentialBearingSourceLocations(t *testing.T) {
-	t.Setenv("SUI_ALLOW_PRIVATE_SUB_URLS", "false")
 	for _, stage := range []string{"validation", "request", "blocked dial", "body"} {
 		t.Run(stage, func(t *testing.T) {
 			canary := "fixture-source-secret-" + strings.ReplaceAll(stage, " ", "-")
@@ -49,7 +47,10 @@ func TestFetchTransportLogsNeverContainCredentialBearingSourceLocations(t *testi
 			if stage == "validation" {
 				location = "https://93.184.216.34/private-" + canary + "%zz"
 			}
-			_, err := fetchWithClientContext(context.Background(), location, "fixture/1.0", nil, client)
+			var entries []string
+			policy := testClient().policy
+			policy.Warning = func(args ...any) { entries = append(entries, fmt.Sprint(args...)) }
+			_, err := New(policy).fetchWithClientContext(context.Background(), location, "fixture/1.0", nil, client)
 			if err == nil {
 				t.Fatal("failed source transport reported success")
 			}
@@ -64,12 +65,11 @@ func TestFetchTransportLogsNeverContainCredentialBearingSourceLocations(t *testi
 			if stage == "body" && !body.closed {
 				t.Fatal("failed response body was not closed")
 			}
-			entries := logger.Entries(100, "WARN", "panel", "sub:")
 			if len(entries) == 0 {
 				t.Fatal("failed transport omitted operation evidence")
 			}
 			for _, entry := range entries {
-				if strings.Contains(entry.Message, canary) {
+				if strings.Contains(entry, canary) {
 					t.Fatal("transport log leaked source URL path/query credentials")
 				}
 			}
