@@ -51,5 +51,6 @@ The full candidate pipeline, entity eligibility, managed Rule Set assets,
 client generation and Core binding checks derive from the
 [accepted Panel sources](https://github.com/AviaryDevs/solovey-ui/tree/a3aadae5b42675a809c9b41b9599a1dc99c914f7).
 Their history is preserved in the path-filtered ancestry and unmodified
-relocations `5962f176`, `98160f26` and `80606080`. Tests that exercise a
-consumer's SQL, publisher, credential ownership or installation remain there.
+relocations `5962f176`, `98160f26` and `80606080`. Native Inbound group member
+projection also retains its Panel file history at `5efd9b8`. Tests that exercise
+a consumer's SQL, publisher, credential ownership or installation remain there.
