@@ -3,7 +3,7 @@ package runtime
 import (
 	"errors"
 
-	"github.com/AviaryDevs/solovey-platform/network/routeevidence"
+	routefacts "github.com/AviaryDevs/solovey-platform/network/routeevidence/facts"
 	corebox "github.com/AviaryDevs/solovey-runtime/core/box"
 	"github.com/AviaryDevs/solovey-runtime/core/inboundidentity"
 
@@ -24,7 +24,7 @@ func (c *Core) AddInboundWithBindings(config []byte, bindings []inboundidentity.
 		if inboundConfig.Tag == privateAPITag {
 			return errors.New("reserved runtime tag")
 		}
-		if tun, ok := inboundConfig.Options.(*option.TunInboundOptions); ok && tun.InterfaceName == routeevidence.ZapretTUNName {
+		if tun, ok := inboundConfig.Options.(*option.TunInboundOptions); ok && tun.InterfaceName == routefacts.ZapretTUNName {
 			return errors.New("broker-managed TUN requires a full Core restart")
 		}
 		records, recorded := inboundRuntimeRecords(rt.ctx, inboundConfig, 0)
